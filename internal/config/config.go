@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -44,9 +45,13 @@ func (s Slatewipe) APIKey(ctx context.Context) (string, error) {
 }
 
 type Mail struct {
-	Server          string `toml:"server"` // host:port, TLS from the start (993)
-	User            string `toml:"user"`
-	Folder          string `toml:"folder"`
+	Server string `toml:"server"` // host:port, TLS from the start (993)
+	User   string `toml:"user"`
+	Folder string `toml:"folder"`
+	// Which mails count, see mailbox.Filter.
+	From    []string `toml:"from,omitempty"`
+	Subject []string `toml:"subject,omitempty"`
+
 	PasswordCommand string `toml:"password_command,omitempty"`
 }
 
@@ -98,7 +103,7 @@ func LoadForSetup(path string) (c Config, exists bool, err error) {
 
 func (c *Config) fillDefaults() {
 	if c.Mail.Folder == "" {
-		c.Mail.Folder = "Slatewipe"
+		c.Mail.Folder = "INBOX"
 	}
 	if c.Slatewipe.URL == "" {
 		c.Slatewipe.URL = "https://slatewipe.app"
@@ -126,6 +131,18 @@ func (m Mail) check() error {
 	}
 	if m.User == "" {
 		return errors.New("mail.user is missing")
+	}
+	return m.CheckFilter()
+}
+
+// CheckFilter protects the inbox: without a filter, every private attachment
+// there would go to the AI.
+func (m Mail) CheckFilter() error {
+	if slices.ContainsFunc(slices.Concat(m.From, m.Subject), func(s string) bool { return strings.TrimSpace(s) == "" }) {
+		return errors.New("mail.from and mail.subject must not contain empty texts")
+	}
+	if strings.EqualFold(m.Folder, "INBOX") && len(m.From)+len(m.Subject) == 0 {
+		return errors.New("choose senders (mail.from) or words in the subject (mail.subject), or use a folder that only has invoices")
 	}
 	return nil
 }

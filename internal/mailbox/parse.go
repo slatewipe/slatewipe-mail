@@ -1,6 +1,7 @@
 package mailbox
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -59,11 +60,8 @@ func Parse(r io.Reader) (Mail, error) {
 	h := mail.Header{Header: e.Header}
 	m.Subject, _ = h.Subject()
 	m.Date, _ = h.Date()
-	if from, _ := h.AddressList("From"); len(from) > 0 {
-		if m.From = from[0].Name; m.From == "" {
-			m.From = from[0].Address
-		}
-	}
+	name, address := sender(h)
+	m.From = cmp.Or(name, address)
 	return m, m.collect(e, 0)
 }
 

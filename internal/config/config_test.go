@@ -3,18 +3,21 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
 
 func TestLoad(t *testing.T) {
-	const valid = "[mail]\nserver = \"imap.example.com:993\"\nuser = \"anna@example.com\"\n"
+	const valid = "[mail]\nserver = \"imap.example.com:993\"\nuser = \"anna@example.com\"\nfrom = [\"example.com\"]\n"
 	tests := map[string]struct{ file, wantErr string }{
-		"valid":           {valid, ""},
-		"no port":         {strings.Replace(valid, ":993", "", 1), "must look like"},
-		"no user":         {strings.Replace(valid, "anna@example.com", "", 1), "mail.user is missing"},
-		"unknown setting": {valid + "pasword_command = \"x\"\n", "unknown setting"},
-		"not TOML":        {"[mail", "read settings"},
+		"valid":            {valid, ""},
+		"no port":          {strings.Replace(valid, ":993", "", 1), "must look like"},
+		"no user":          {strings.Replace(valid, "anna@example.com", "", 1), "mail.user is missing"},
+		"unknown setting":  {valid + "pasword_command = \"x\"\n", "unknown setting"},
+		"inbox, no filter": {strings.Replace(valid, "from", "#", 1), "choose senders"},
+		"empty text":       {valid + "subject = [\" \"]\n", "empty texts"},
+		"not TOML":         {"[mail", "read settings"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -32,7 +35,7 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.Mail.Folder != "Slatewipe" {
+			if c.Mail.Folder != "INBOX" {
 				t.Errorf("folder = %q, want the default", c.Mail.Folder)
 			}
 		})
@@ -71,10 +74,11 @@ func TestPassword(t *testing.T) {
 func TestSaveAndLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new", "config.toml")
 	c, exists, err := LoadForSetup(path)
-	if err != nil || exists || c.Mail.Folder != "Slatewipe" {
+	if err != nil || exists || c.Mail.Folder != "INBOX" {
 		t.Fatalf("missing file: %+v, %v, %v", c, exists, err)
 	}
 	c.Mail.Server, c.Mail.User = "imap.example.com:993", "anna@example.com"
+	c.Mail.From, c.Mail.Subject = []string{"example.com"}, []string{`"Rechnung"`, "bill"}
 	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
 	c.Slatewipe.Group, c.Slatewipe.PaidBy = "g", "m"
 	if err = Save(path, c); err != nil {
@@ -84,10 +88,10 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Errorf("mode %v, %v", info.Mode(), statErr)
 	}
 	got, err := Load(path)
-	if err != nil || got != c {
+	if err != nil || !reflect.DeepEqual(got, c) {
 		t.Errorf("got %+v, %v, want %+v", got, err, c)
 	}
-	if got, exists, err = LoadForSetup(path); err != nil || !exists || got != c {
+	if got, exists, err = LoadForSetup(path); err != nil || !exists || !reflect.DeepEqual(got, c) {
 		t.Errorf("for setup: %+v, %v, %v", got, exists, err)
 	}
 	if err = os.WriteFile(path, []byte("[mail"), 0o600); err != nil {

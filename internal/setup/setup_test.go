@@ -5,10 +5,14 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joern1811/slatewipe-mail/internal/config"
+	"github.com/joern1811/slatewipe-mail/internal/mailbox"
 	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
 	"github.com/joern1811/slatewipe-mail/internal/terminal"
 )
@@ -25,6 +29,10 @@ func (fakeBox) Find(name string) (string, error) {
 		return name, nil
 	}
 	return "", errors.New("there is no folder")
+}
+
+func (fakeBox) Senders(string, time.Time) ([]mailbox.Sender, error) {
+	return []mailbox.Sender{{Address: "bill@power.example", Mails: 3}, {Address: "shop@example.com", Mails: 1}}, nil
 }
 
 type fakeAPI struct {
@@ -79,30 +87,30 @@ func TestRun(t *testing.T) {
 		want    config.Config // empty: error
 		output  string
 	}{
-		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\necho slw_right\n2\n\n", full, "app password"},
-		"again, only Enter":   {ok, full, "\n\n\n\n\n\n\n", full, "[echo right]"},
-		"someone else pays":   {ok, full, "\n\n\n\n\n\n1\n", ben, "1) Ben"},
-		"wrong password":      {ok, full, "\n\necho wrong\n\n\necho right\n\n\n\n\n", full, "wrong password"},
-		"command fails":       {ok, full, "\n\nfalse\n\n\necho right\n\n\n\n\n", full, "run mail.password_command"},
-		"wrong key":           {ok, full, "\n\n\n\necho no\necho slw_right\n\n\n", full, "wrong key"},
-		"wrong folder":        {ok, full, "\n\n\nNope\nSlatewipe\n\n\n\n", full, "no folder"},
-		"wrong group":         {ok, full, "\n\n\n\n\n3\nx\n0\n2\n\n", full, "from 1 to 2"},
-		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\necho slw_right\n2\n\n", full, "only allow signing in"},
-		"server without port": {ok, full, "\nimap.gmail.com\n\n\n\n\n\n", full, ""},
-		"no consent yet":      {fakeAPI{groups: groups}, full, "\n\n\n\n\n\n\n", full, "allow the AI provider"},
-		"no right to scan":    {fakeAPI{groups: groups, scanErr: &slatewipe.Error{Status: 403}}, full, "\n\n\n\n\n", config.Config{}, "may not scan"},
-		"no group":            {fakeAPI{allowed: true}, full, "\n\n\n\n\n", config.Config{}, ""},
+		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\n\n\necho slw_right\n2\n\n", full, "app password"},
+		"again, only Enter":   {ok, full, "\n\n\n\n\n\n\n\n\n", full, "[echo right]"},
+		"someone else pays":   {ok, full, "\n\n\n\n\n\n\n\n1\n", ben, "1) Ben"},
+		"wrong password":      {ok, full, "\n\necho wrong\n\n\necho right\n\n\n\n\n\n\n", full, "wrong password"},
+		"command fails":       {ok, full, "\n\nfalse\n\n\necho right\n\n\n\n\n\n\n", full, "run mail.password_command"},
+		"wrong key":           {ok, full, "\n\n\n\n\n\necho no\necho slw_right\n\n\n", full, "wrong key"},
+		"wrong folder":        {ok, full, "\n\n\nNope\nSlatewipe\n\n\n\n\n\n", full, "no folder"},
+		"wrong group":         {ok, full, "\n\n\n\n\n\n\n3\nx\n0\n2\n\n", full, "from 1 to 2"},
+		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\n\n\necho slw_right\n2\n\n", full, "only allow signing in"},
+		"server without port": {ok, full, "\nimap.gmail.com\n\n\n\n\n\n\n\n", full, ""},
+		"no consent yet":      {fakeAPI{groups: groups}, full, "\n\n\n\n\n\n\n\n\n", full, "allow the AI provider"},
+		"no right to scan":    {fakeAPI{groups: groups, scanErr: &slatewipe.Error{Status: 403}}, full, "\n\n\n\n\n\n\n", config.Config{}, "may not scan"},
+		"no group":            {fakeAPI{allowed: true}, full, "\n\n\n\n\n\n\n", config.Config{}, ""},
 		"quit":                {ok, full, "\n\n", config.Config{}, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			s, out := newSetup(tt.api, tt.answers)
 			got, err := s.Run(t.Context(), tt.start)
-			if tt.want == (config.Config{}) {
+			if tt.want.Mail.User == "" {
 				if err == nil {
 					t.Error("want an error")
 				}
-			} else if err != nil || got != tt.want {
+			} else if err != nil || !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("got %+v, %v\nwant %+v\n%s", got, err, tt.want, out)
 			}
 			if !strings.Contains(out.String(), tt.output) {
@@ -172,5 +180,36 @@ func TestQuote(t *testing.T) {
 		if err != nil || string(out) != s {
 			t.Errorf("quote(%q) arrives as %q, %v", s, out, err)
 		}
+	}
+}
+
+func TestFilter(t *testing.T) {
+	inbox := config.Mail{Folder: "INBOX"}
+	set := config.Mail{Folder: "INBOX", From: []string{"old.example"}, Subject: []string{"bill", "Rechnung"}}
+	tests := map[string]struct {
+		start         config.Mail
+		answers       string
+		from, subject []string
+		output        string
+	}{
+		"numbers and domains":   {inbox, "2, 1 other.example 2\n\n", []string{"shop@example.com", "bill@power.example", "other.example"}, nil, "1) bill@power.example (3)"},
+		"keep":                  {set, "\n\n", set.From, set.Subject, "[bill, Rechnung]"},
+		"remove one":            {set, "all\n\n", nil, set.Subject, ""},
+		"only the subject":      {inbox, "all\n invoice , your bill,\n", nil, []string{"invoice", "your bill"}, ""},
+		"inbox needs one":       {inbox, "\n\n1\n\n", []string{"bill@power.example"}, nil, "private mails"},
+		"own folder needs none": {config.Mail{Folder: "Bills"}, "\n\n", nil, nil, ""},
+		"wrong answers":         {inbox, "3\n0\nshop\n,\n1\n\n", []string{"bill@power.example"}, nil, "not a number"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, out := newSetup(fakeAPI{}, tt.answers)
+			m := tt.start
+			if err := s.filter(t.Context(), fakeBox{}, &m); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.From, tt.from) || !slices.Equal(m.Subject, tt.subject) || !strings.Contains(out.String(), tt.output) {
+				t.Errorf("from %q, subject %q\n%s", m.From, m.Subject, out)
+			}
+		})
 	}
 }

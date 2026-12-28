@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/joern1811/slatewipe-mail/internal/book"
@@ -100,13 +101,24 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Folder %q, mails of the last %d days\n", text.Clean(cfg.Mail.Folder), *days)
-	mails := folder.Mails(time.Now().AddDate(0, 0, -*days))
+	fmt.Fprintf(out, "Folder %q, last %d days%s\n", text.Clean(cfg.Mail.Folder), *days, filterText(cfg.Mail))
+	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), mailbox.Filter{From: cfg.Mail.From, Subject: cfg.Mail.Subject})
 	if *dryRun {
 		return list(out, mails)
 	}
 	b.Term = terminal.New(in, out)
 	return bookAll(ctx, b, mails, *limit)
+}
+
+func filterText(m config.Mail) string {
+	s := ""
+	if len(m.From) > 0 {
+		s += ", from " + strings.Join(m.From, " or ")
+	}
+	if len(m.Subject) > 0 {
+		s += ", subject with " + strings.Join(m.Subject, " or ")
+	}
+	return text.Line(s)
 }
 
 // booker checks the settings for Slatewipe and loads the group.

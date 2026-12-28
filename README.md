@@ -1,6 +1,6 @@
 # slatewipe-mail
 
-Books invoices from a mail folder in [Slatewipe](https://slatewipe.app), an app for shared expenses. It is a small
+Books invoices from your mailbox in [Slatewipe](https://slatewipe.app), an app for shared expenses. It is a small
 example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 
 > Work in progress: there is no release yet.
@@ -21,11 +21,11 @@ example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 
 You need Slatewipe Premium for the API and the scans.
 
-1. Create a folder named “Slatewipe” in your mailbox and move invoices there, by hand or with a filter rule.
-2. In Slatewipe on the web, create an API key with the rights “Read and write” and “Scan receipts”. Also allow an AI
+1. In Slatewipe on the web, create an API key with the rights “Read and write” and “Scan receipts”. Also allow an AI
    provider to read your receipts, under Account, “AI for receipts”.
-3. Run `go run . init`. It asks for your mailbox, the folder, the key, the group and who pays, and tests both accounts.
-4. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
+2. Run `go run . init`. It asks for your mailbox, whose mails contain invoices, the key, the group and who pays, and
+   tests both accounts.
+3. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
 
 Run `init` again to change something; Enter keeps a value.
 
@@ -37,7 +37,9 @@ Run `init` again to change something; Enter keeps a value.
 [mail]
 server = "imap.example.com:993"
 user = "anna@example.com"
-folder = "Slatewipe"
+folder = "INBOX"
+from = ["stadtwerke.example", "billing@shop.example"]
+subject = ["invoice", "Rechnung"]
 password_command = "pass show mail/slatewipe"
 
 [slatewipe]
@@ -46,6 +48,13 @@ key_command = "pass show slatewipe/api-key"
 group = "ID of the group"
 paid_by = "ID of the member who pays"
 ```
+
+These settings select the mails:
+
+- `from`: addresses, or domains including their subdomains.
+- `subject`: the subject contains one of these texts, in upper or lower case.
+- If you set both, both have to fit. If you set neither, every mail in the folder counts. That is only allowed for a
+  folder of its own, not for the inbox.
 
 Password and key are never in this file. They are the first line that each command prints. On a Mac, `init` can save them
 in the keychain and fills in the commands. That does not work for passwords with letters like ä or é, because macOS
@@ -58,6 +67,7 @@ in their settings. Outlook.com and Microsoft 365 do not work, because they only 
 ## What it does with your mailbox
 
 - It opens only this folder, read-only. Nothing is moved, deleted or marked as read.
+- Of other mails it only sees sender, subject and the kinds of attachments, and only on your computer.
 - It looks at the last 90 days (`--days`).
 - It takes PDFs up to 10 MB and JPEG, PNG or WebP images up to 5 MB, also from mails forwarded as attachments. Embedded
   images below 100 KB are ignored, they are usually logos.
@@ -67,7 +77,8 @@ in their settings. Outlook.com and Microsoft 365 do not work, because they only 
 
 - It asks before every booking. There is no automatic mode: anyone can send you a mail, and its content can mislead
   the AI. If the AI was not sure, you have to check the fields first.
-- It sends the invoices you choose to Slatewipe and to the AI provider you use there. Once booked, everyone in the group
+- It sends the attachments of the selected mails to Slatewipe and to the AI provider you use there. If a mail has several,
+  it asks first which ones are invoices. Once booked, everyone in the group
   can open the attached invoice.
 - It never books the same file twice in a group, not even after you deleted the expense. Finished invoices are listed in
   `~/.local/state/slatewipe-mail/done.json`, without names or amounts.

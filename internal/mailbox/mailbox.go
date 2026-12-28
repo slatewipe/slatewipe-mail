@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"iter"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,20 +98,38 @@ func (b *Mailbox) Open(folder string) (*Folder, error) {
 // Folder is valid until its mailbox is closed.
 type Folder struct{ c *client.Client }
 
-// Mails returns the mails received since then, oldest first and one at a time.
+func (f *Folder) search(since time.Time) ([]uint32, error) {
+	criteria := imap.NewSearchCriteria()
+	criteria.Since = since
+	uids, err := f.c.UidSearch(criteria)
+	if err != nil {
+		return nil, fmt.Errorf("search mails: %w", err)
+	}
+	slices.Sort(uids)
+	return uids, nil
+}
+
+// Mails returns the fitting mails received since then, oldest first and one at
+// a time.
 // A mail that cannot be read is an error, but does not end the sequence;
 // a lost connection does.
-func (f *Folder) Mails(since time.Time) iter.Seq2[Mail, error] {
+func (f *Folder) Mails(since time.Time, filter Filter) iter.Seq2[Mail, error] {
 	return func(yield func(Mail, error) bool) {
-		criteria := imap.NewSearchCriteria()
-		criteria.Since = since
-		uids, err := f.c.UidSearch(criteria)
+		uids, err := f.search(since)
 		if err != nil {
-			yield(Mail{}, fmt.Errorf("search mails: %w", err))
+			yield(Mail{}, err)
 			return
 		}
-		for _, uid := range uids {
-			m, err := f.fetch(uid)
+		heads, err := f.heads(uids)
+		if err != nil {
+			yield(Mail{}, err)
+			return
+		}
+		for _, h := range heads {
+			if !filter.Match(h.address, h.subject) {
+				continue
+			}
+			m, err := f.fetch(h.uid)
 			if !yield(m, err) || f.c.State() == imap.LogoutState {
 				return
 			}
