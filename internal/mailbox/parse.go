@@ -1,0 +1,127 @@
+package mailbox
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/emersion/go-message"
+	_ "github.com/emersion/go-message/charset" // subjects and names in old encodings
+	"github.com/emersion/go-message/mail"
+)
+
+const (
+	// Limits of the Slatewipe API.
+	maxPDF   = 10 << 20
+	maxImage = 5 << 20
+	// minInline separates logos from photos: Apple Mail embeds both.
+	minInline = 100 << 10
+	// maxDepth limits mails forwarded inside mails.
+	maxDepth = 5
+)
+
+type Mail struct {
+	From, Subject string
+	Date          time.Time
+	Invoices      []Attachment
+	Skipped       []Skipped
+}
+
+// Attachment is a file that Slatewipe can read.
+type Attachment struct {
+	Name string
+	Type string // from the content, not from what the mail says
+	Data []byte
+}
+
+// Skipped is an attachment that looks like an invoice but cannot be used.
+type Skipped struct{ Name, Reason string }
+
+// Key identifies an invoice by its content, so that the same file counts once,
+// even if it arrives twice or was forwarded.
+func (a Attachment) Key() string {
+	sum := sha256.Sum256(a.Data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Parse reads a mail and picks the attachments that may be invoices.
+func Parse(r io.Reader) (Mail, error) {
+	e, err := message.Read(r)
+	if e == nil {
+		return Mail{}, fmt.Errorf("read mail: %w", err)
+	}
+	var m Mail
+	h := mail.Header{Header: e.Header}
+	m.Subject, _ = h.Subject()
+	m.Date, _ = h.Date()
+	if from, _ := h.AddressList("From"); len(from) > 0 {
+		if m.From = from[0].Name; m.From == "" {
+			m.From = from[0].Address
+		}
+	}
+	return m, m.collect(e, 0)
+}
+
+func (m *Mail) collect(e *message.Entity, depth int) error {
+	err := e.Walk(func(_ []int, part *message.Entity, err error) error {
+		// An unknown charset only concerns text, which nobody reads here.
+		if err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
+			return err
+		}
+		declared, _, _ := part.Header.ContentType()
+		if strings.HasPrefix(declared, "multipart/") {
+			return nil
+		}
+		if declared == "message/rfc822" && depth < maxDepth {
+			inner, err := message.Read(part.Body)
+			if inner == nil {
+				return err
+			}
+			return m.collect(inner, depth+1)
+		}
+		return m.add(part)
+	})
+	if err != nil {
+		return fmt.Errorf("read mail: %w", err)
+	}
+	return nil
+}
+
+func (m *Mail) add(part *message.Entity) error {
+	data, err := io.ReadAll(io.LimitReader(part.Body, maxPDF+1))
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	ah := mail.AttachmentHeader{Header: part.Header}
+	name, _ := ah.Filename()
+	kind := http.DetectContentType(data)
+	limit := maxImage
+	switch kind {
+	case "application/pdf":
+		limit = maxPDF
+	case "image/jpeg", "image/png", "image/webp":
+		disposition, _, _ := part.Header.ContentDisposition()
+		if disposition != "attachment" && len(data) < minInline {
+			return nil // a logo
+		}
+	default:
+		if strings.HasSuffix(strings.ToLower(name), ".pdf") {
+			m.Skipped = append(m.Skipped, Skipped{name, "not a readable PDF"})
+		}
+		return nil
+	}
+	if name == "" {
+		name = "attachment." + kind[strings.LastIndex(kind, "/")+1:]
+	}
+	if len(data) > limit {
+		m.Skipped = append(m.Skipped, Skipped{name, fmt.Sprintf("larger than %d MB", limit>>20)})
+		return nil
+	}
+	m.Invoices = append(m.Invoices, Attachment{Name: name, Type: kind, Data: data})
+	return nil
+}
