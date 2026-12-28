@@ -7,33 +7,39 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"os/signal"
+	"slices"
 	"time"
 
+	"github.com/joern1811/slatewipe-mail/internal/book"
 	"github.com/joern1811/slatewipe-mail/internal/config"
 	"github.com/joern1811/slatewipe-mail/internal/mailbox"
+	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
+	"github.com/joern1811/slatewipe-mail/internal/state"
 	"github.com/joern1811/slatewipe-mail/internal/text"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	err := run(ctx, os.Args[1:], os.Stdout)
+	err := run(ctx, os.Args[1:], os.Stdin, os.Stdout)
 	stop()
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
 	if err != nil {
 		// Errors may quote the mail server.
-		fmt.Fprintln(os.Stderr, "slatewipe-mail:", text.Clean(err.Error()))
+		fmt.Fprintln(os.Stderr, "slatewipe-mail:", text.Line(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, out io.Writer) error {
+func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	flags := flag.NewFlagSet("slatewipe-mail", flag.ContinueOnError)
 	path := flags.String("config", "", "settings `file` (default ~/.config/slatewipe-mail/config.toml)")
 	days := flags.Int("days", 90, "read mails of the last `n` days")
+	limit := flags.Int("max", 10, "read at most `n` invoices")
 	dryRun := flags.Bool("dry-run", false, "only list the invoices, send nothing to Slatewipe")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -44,8 +50,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if *days < 1 {
 		return errors.New("--days must be at least 1")
 	}
-	if !*dryRun {
-		return errors.New("booking is not built yet, use --dry-run")
+	if *limit < 1 {
+		return errors.New("--max must be at least 1")
+	}
+	// Every booking needs an answer, so this does not run in cron jobs.
+	if info, err := in.Stat(); !*dryRun && (err != nil || info.Mode()&os.ModeCharDevice == 0) {
+		return errors.New("booking asks about every invoice and needs a terminal, use --dry-run without one")
 	}
 	if *path == "" {
 		var err error
@@ -57,6 +67,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var b *book.Booker
+	if !*dryRun { // before the mailbox, so that wrong settings show up early
+		if b, err = booker(ctx, cfg.Slatewipe); err != nil {
+			return err
+		}
+	}
 	password, err := cfg.Mail.Password(ctx)
 	if err != nil {
 		return err
@@ -66,6 +82,86 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer folder.Close()
-	fmt.Fprintf(out, "Folder %q, mails of the last %d days\n\n", text.Clean(cfg.Mail.Folder), *days)
-	return list(out, folder.Mails(time.Now().AddDate(0, 0, -*days)))
+	fmt.Fprintf(out, "Folder %q, mails of the last %d days\n", text.Clean(cfg.Mail.Folder), *days)
+	mails := folder.Mails(time.Now().AddDate(0, 0, -*days))
+	if *dryRun {
+		return list(out, mails)
+	}
+	b.Term = book.NewTerminal(in, out)
+	return bookAll(ctx, b, mails, *limit)
+}
+
+// booker checks the settings for Slatewipe and loads the group.
+func booker(ctx context.Context, cfg config.Slatewipe) (*book.Booker, error) {
+	if cfg.Group == "" {
+		return nil, errors.New("slatewipe.group is missing in the settings")
+	}
+	key, err := cfg.APIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	api, err := slatewipe.New(cfg.URL, key)
+	if err != nil {
+		return nil, err
+	}
+	path, err := state.DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	done, err := state.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	group, err := api.Group(ctx, cfg.Group)
+	if err != nil {
+		return nil, fmt.Errorf("load the group: %w", err)
+	}
+	b := &book.Booker{API: api, Done: done, Group: group, PaidBy: cfg.PaidBy}
+	for _, m := range group.Members {
+		if m.IsMe && b.PaidBy == "" {
+			b.PaidBy = m.ID
+		}
+	}
+	return b, b.Check()
+}
+
+// bookAll first collects the new invoices, so that the user knows how many
+// scans are ahead, and then goes through them.
+func bookAll(ctx context.Context, b *book.Booker, mails iter.Seq2[mailbox.Mail, error], limit int) error {
+	var open []mailbox.Mail
+	seen := map[string]bool{}
+	invoices, unreadable := 0, 0
+	for m, err := range mails {
+		if err != nil {
+			unreadable++
+			b.Term.Printf("!  %s\n", text.Clean(err.Error()))
+			continue
+		}
+		m = b.New(m)
+		m.Invoices = slices.DeleteFunc(m.Invoices, func(a mailbox.Attachment) bool { return seen[a.Key()] })
+		if len(m.Invoices) == 0 {
+			continue
+		}
+		if invoices > 0 && invoices+len(m.Invoices) > limit {
+			b.Term.Printf("There are more than %d new invoices, the rest comes next time (--max).\n", limit)
+			break
+		}
+		for _, a := range m.Invoices {
+			seen[a.Key()] = true
+		}
+		invoices += len(m.Invoices)
+		open = append(open, m)
+	}
+	if invoices == 0 {
+		b.Term.Printf("No new invoices.\n")
+	} else {
+		b.Term.Printf("%s, up to %s to read\n", count(invoices, "new invoice"), count(invoices, "scan"))
+	}
+	if err := b.Run(ctx, open); err != nil {
+		return err
+	}
+	if unreadable > 0 {
+		return fmt.Errorf("%s could not be read", count(unreadable, "mail"))
+	}
+	return nil
 }

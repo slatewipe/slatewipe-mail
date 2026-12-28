@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -41,12 +42,18 @@ no date     Shop · "News"
 }
 
 func TestRunArguments(t *testing.T) {
+	in, err := os.Open("go.mod") // not a terminal
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = in.Close() }()
 	for want, args := range map[string][]string{
 		"unknown argument": {"book"},
 		"--days must be":   {"--days", "0"},
-		"not built yet":    {},
+		"--max must be":    {"--max", "0"},
+		"needs a terminal": {},
 	} {
-		if err := run(t.Context(), args, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), want) {
+		if err := run(t.Context(), args, in, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", args, err, want)
 		}
 	}

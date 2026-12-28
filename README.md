@@ -3,12 +3,28 @@
 Books invoices from a mail folder in [Slatewipe](https://slatewipe.app), an app for shared expenses. It is a small
 example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 
-> Work in progress: so far it only lists the invoices (`--dry-run`). Booking comes next.
+> Work in progress: there is no setup command and no release yet.
+
+```
+2 new invoices, up to 2 scans to read
+
+1/2  Stadtwerke Köln · "Your invoice for December"
+     invoice-1224.pdf
+     Reading …
+     Stadtwerke Köln   84.60 EUR   2026-12-20   housing
+     → Flat share: paid by Anna, split equally between Anna, Ben, Clara
+     [b]ook  [e]dit  [s]kip  [q]uit: b
+     Booked, invoice attached.
+```
 
 ## Set up
 
+You need Slatewipe Premium for the API and the scans.
+
 1. Create a folder named “Slatewipe” in your mailbox and move invoices there, by hand or with a filter rule.
-2. Create `~/.config/slatewipe-mail/config.toml`:
+2. In Slatewipe on the web, create an API key that may read, write and scan receipts. Also allow an AI provider to read
+   your receipts once.
+3. Create `~/.config/slatewipe-mail/config.toml`:
 
    ```toml
    [mail]
@@ -16,11 +32,17 @@ example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
    user = "anna@example.com"
    folder = "Slatewipe"
    password_command = "pass show mail/slatewipe"
+
+   [slatewipe]
+   key_command = "pass show slatewipe/api-key"
+   group = "ID of the group"
+   # paid_by = "ID of the member who pays"   # you, if missing
    ```
 
-   The password never goes into this file. It is the first line that `password_command` prints, or the environment
-   variable `SLATEWIPE_MAIL_PASSWORD`.
-3. Run `go run . --dry-run`.
+   The [API guide](https://slatewipe.app/help/en/api.html) shows how to look up the IDs. Password and key never go into
+   this file. They are the first line that each command prints, or the environment variables `SLATEWIPE_MAIL_PASSWORD`
+   and `SLATEWIPE_API_KEY`.
+4. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
 
 Your mail provider has to allow IMAP with a password. Gmail needs an app password; GMX and WEB.DE need IMAP turned on
 in their settings. Outlook.com and Microsoft 365 do not work, because they only allow signing in through Microsoft.
@@ -32,6 +54,16 @@ in their settings. Outlook.com and Microsoft 365 do not work, because they only 
 - It takes PDFs up to 10 MB and JPEG, PNG or WebP images up to 5 MB, also from mails forwarded as attachments. Embedded
   images below 100 KB are ignored, they are usually logos.
 - The same file counts once, even if it arrives twice.
+
+## What it does in Slatewipe
+
+- It asks before every booking. There is no automatic mode: anyone can send you a mail, and its content can mislead
+  the AI. If the AI was not sure, you have to check the fields first.
+- It sends the invoices you choose to Slatewipe and to the AI provider you use there. Once booked, everyone in the group
+  can open the attached invoice.
+- It never books the same file twice in a group, not even after you deleted the expense. Finished invoices are listed in
+  `~/.local/state/slatewipe-mail/done.json`, without names or amounts.
+- If you quit and come back within 24 hours, reading the same invoice again does not cost another scan.
 
 ## Development
 

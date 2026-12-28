@@ -16,10 +16,26 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-const passwordEnv = "SLATEWIPE_MAIL_PASSWORD" //nolint:gosec // a name, not a password
+const (
+	passwordEnv = "SLATEWIPE_MAIL_PASSWORD" //nolint:gosec // a name, not a password
+	keyEnv      = "SLATEWIPE_API_KEY"
+)
 
 type Config struct {
-	Mail Mail `toml:"mail"`
+	Mail      Mail      `toml:"mail"`
+	Slatewipe Slatewipe `toml:"slatewipe"`
+}
+
+type Slatewipe struct {
+	URL        string `toml:"url"`
+	KeyCommand string `toml:"key_command"`
+	Group      string `toml:"group"`   // ID, so that renaming the group changes nothing
+	PaidBy     string `toml:"paid_by"` // member ID; empty: the owner of the key
+}
+
+// APIKey comes from the environment or from the output of key_command.
+func (s Slatewipe) APIKey(ctx context.Context) (string, error) {
+	return secret(ctx, keyEnv, "slatewipe.key_command", s.KeyCommand)
 }
 
 type Mail struct {
@@ -60,6 +76,9 @@ func Load(path string) (Config, error) {
 	}
 	if c.Mail.Folder == "" {
 		c.Mail.Folder = "Slatewipe"
+	}
+	if c.Slatewipe.URL == "" {
+		c.Slatewipe.URL = "https://slatewipe.app"
 	}
 	if err := c.Mail.check(); err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)
