@@ -46,11 +46,11 @@ func TestPassword(t *testing.T) {
 		"spaces are kept":   {"", "printf 'abcd efgh '", "abcd efgh ", ""},
 		"empty output":      {"", "true", "", "printed nothing"},
 		"command fails":     {"", "echo secret; exit 1", "", "run mail.password_command"},
-		"nothing set":       {"", "", "", passwordEnv},
+		"nothing set":       {"", "", "", PasswordEnv},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv(passwordEnv, tt.env)
+			t.Setenv(PasswordEnv, tt.env)
 			got, err := Mail{PasswordCommand: tt.command}.Password(t.Context())
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -65,5 +65,35 @@ func TestPassword(t *testing.T) {
 				t.Errorf("got %q, %v, want %q", got, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestSaveAndLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new", "config.toml")
+	c, exists, err := LoadForSetup(path)
+	if err != nil || exists || c.Mail.Folder != "Slatewipe" {
+		t.Fatalf("missing file: %+v, %v, %v", c, exists, err)
+	}
+	c.Mail.Server, c.Mail.User = "imap.example.com:993", "anna@example.com"
+	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
+	c.Slatewipe.Group, c.Slatewipe.PaidBy = "g", "m"
+	if err = Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	if info, statErr := os.Stat(path); statErr != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", info.Mode(), statErr)
+	}
+	got, err := Load(path)
+	if err != nil || got != c {
+		t.Errorf("got %+v, %v, want %+v", got, err, c)
+	}
+	if got, exists, err = LoadForSetup(path); err != nil || !exists || got != c {
+		t.Errorf("for setup: %+v, %v, %v", got, exists, err)
+	}
+	if err = os.WriteFile(path, []byte("[mail"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = LoadForSetup(path); err == nil {
+		t.Error("an unreadable file must not be replaced")
 	}
 }

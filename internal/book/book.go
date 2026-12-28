@@ -14,6 +14,7 @@ import (
 	"github.com/joern1811/slatewipe-mail/internal/money"
 	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
 	"github.com/joern1811/slatewipe-mail/internal/state"
+	"github.com/joern1811/slatewipe-mail/internal/terminal"
 	"github.com/joern1811/slatewipe-mail/internal/text"
 )
 
@@ -25,15 +26,12 @@ type API interface {
 	AttachReceipt(ctx context.Context, groupID, expenseID string, f slatewipe.File) error
 }
 
-// errQuit ends the run without an error; open invoices come up again.
-var errQuit = errors.New("quit")
-
 type Booker struct {
 	API    API
 	Done   *state.Store
 	Group  slatewipe.Group
 	PaidBy string // member ID
-	Term   *Terminal
+	Term   *terminal.Terminal
 }
 
 // Check finds problems with the settings before anything is scanned.
@@ -67,7 +65,7 @@ func (b *Booker) Run(ctx context.Context, mails []mailbox.Mail) error {
 	for i, m := range mails {
 		b.Term.Printf("\n%d/%d  %s · %q\n", i+1, len(mails), text.Clean(m.From), text.Clean(m.Subject))
 		err := b.mail(ctx, m)
-		if errors.Is(err, errQuit) {
+		if errors.Is(err, terminal.ErrQuit) {
 			b.Term.Printf("     The open invoices come up again next time.\n")
 			return nil
 		}
@@ -113,7 +111,7 @@ func (b *Booker) choose(ctx context.Context, files []mailbox.Attachment) ([]bool
 		}
 		switch answer {
 		case "q":
-			return nil, errQuit
+			return nil, terminal.ErrQuit
 		case "n":
 			return chosen, nil
 		case "a":
@@ -179,7 +177,7 @@ func (b *Booker) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachme
 		}
 		switch {
 		case answer == "q":
-			return errQuit
+			return terminal.ErrQuit
 		case answer == "s":
 			return b.Done.Set(key, state.Skipped)
 		case answer == "e":

@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/joern1811/slatewipe-mail/internal/mailbox"
 	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
 	"github.com/joern1811/slatewipe-mail/internal/state"
+	"github.com/joern1811/slatewipe-mail/internal/terminal"
 )
 
 // fake is a Slatewipe server that remembers what was booked.
@@ -68,7 +71,7 @@ func booker(t *testing.T, api *fake, answers string) (*Booker, *strings.Builder)
 		api.receipts = map[string]bool{}
 	}
 	var out strings.Builder
-	return &Booker{API: api, Done: done, Group: group, PaidBy: "a", Term: NewTerminal(strings.NewReader(answers), &out)}, &out
+	return &Booker{API: api, Done: done, Group: group, PaidBy: "a", Term: terminal.New(strings.NewReader(answers), &out)}, &out
 }
 
 func mail(files ...mailbox.Attachment) []mailbox.Mail {
@@ -202,8 +205,10 @@ func TestInterrupted(t *testing.T) { // Ctrl-C while waiting for an answer
 	ctx, cancel := context.WithCancel(t.Context())
 	api := &fake{draft: good}
 	b, _ := booker(t, api, "")
-	b.Term = &Terminal{out: &strings.Builder{}, lines: make(chan string)}
-	cancel()
+	r, w := io.Pipe() // nobody types
+	defer func() { _ = w.Close() }()
+	b.Term = terminal.New(r, io.Discard)
+	time.AfterFunc(50*time.Millisecond, cancel)
 	if err := b.Run(ctx, mail(invoice)); err != nil || len(api.created) != 0 {
 		t.Errorf("got %v, %d booked", err, len(api.created))
 	}

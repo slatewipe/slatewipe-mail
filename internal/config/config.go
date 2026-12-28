@@ -3,9 +3,11 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -14,11 +16,14 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/joern1811/slatewipe-mail/internal/atomicfile"
 )
 
+// The environment variables for the secrets go before the commands.
 const (
-	passwordEnv = "SLATEWIPE_MAIL_PASSWORD" //nolint:gosec // a name, not a password
-	keyEnv      = "SLATEWIPE_API_KEY"
+	PasswordEnv = "SLATEWIPE_MAIL_PASSWORD" //nolint:gosec // a name, not a password
+	KeyEnv      = "SLATEWIPE_API_KEY"
 )
 
 type Config struct {
@@ -28,21 +33,21 @@ type Config struct {
 
 type Slatewipe struct {
 	URL        string `toml:"url"`
-	KeyCommand string `toml:"key_command"`
+	KeyCommand string `toml:"key_command,omitempty"`
 	Group      string `toml:"group"`   // ID, so that renaming the group changes nothing
 	PaidBy     string `toml:"paid_by"` // member ID; empty: the owner of the key
 }
 
 // APIKey comes from the environment or from the output of key_command.
 func (s Slatewipe) APIKey(ctx context.Context) (string, error) {
-	return secret(ctx, keyEnv, "slatewipe.key_command", s.KeyCommand)
+	return secret(ctx, KeyEnv, "slatewipe.key_command", s.KeyCommand)
 }
 
 type Mail struct {
 	Server          string `toml:"server"` // host:port, TLS from the start (993)
 	User            string `toml:"user"`
 	Folder          string `toml:"folder"`
-	PasswordCommand string `toml:"password_command"`
+	PasswordCommand string `toml:"password_command,omitempty"`
 }
 
 // DefaultPath is ~/.config/slatewipe-mail/config.toml, also on the Mac.
@@ -74,16 +79,45 @@ func Load(path string) (Config, error) {
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
 		return Config{}, fmt.Errorf("%s: unknown setting %q", path, unknown[0])
 	}
+	c.fillDefaults()
+	if err := c.Mail.check(); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// LoadForSetup accepts missing and incomplete settings, but not unreadable ones.
+func LoadForSetup(path string) (c Config, exists bool, err error) {
+	_, err = toml.DecodeFile(path, &c)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Config{}, true, fmt.Errorf("read the present settings: %w", err)
+	}
+	c.fillDefaults()
+	return c, err == nil, nil
+}
+
+func (c *Config) fillDefaults() {
 	if c.Mail.Folder == "" {
 		c.Mail.Folder = "Slatewipe"
 	}
 	if c.Slatewipe.URL == "" {
 		c.Slatewipe.URL = "https://slatewipe.app"
 	}
-	if err := c.Mail.check(); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+}
+
+// Save replaces the file as a whole; only the user can read it.
+func Save(path string, c Config) error {
+	var buf bytes.Buffer
+	buf.WriteString("# Written by \"slatewipe-mail init\". Never put the password or the API key in here.\n\n")
+	enc := toml.NewEncoder(&buf)
+	enc.Indent = ""
+	if err := enc.Encode(c); err != nil {
+		return fmt.Errorf("save settings: %w", err)
 	}
-	return c, nil
+	if err := atomicfile.Write(path, buf.Bytes()); err != nil {
+		return fmt.Errorf("save settings: %w", err)
+	}
+	return nil
 }
 
 func (m Mail) check() error {
@@ -98,7 +132,7 @@ func (m Mail) check() error {
 
 // Password comes from the environment or from the output of password_command.
 func (m Mail) Password(ctx context.Context) (string, error) {
-	return secret(ctx, passwordEnv, "mail.password_command", m.PasswordCommand)
+	return secret(ctx, PasswordEnv, "mail.password_command", m.PasswordCommand)
 }
 
 func secret(ctx context.Context, env, setting, command string) (string, error) {

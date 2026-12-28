@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -145,6 +146,25 @@ type File struct {
 func (c *Client) Group(ctx context.Context, id string) (Group, error) {
 	var g Group
 	return g, c.do(ctx, http.MethodGet, "/groups/"+url.PathEscape(id), body{}, "", &g)
+}
+
+// Groups returns all groups of the owner of the key.
+func (c *Client) Groups(ctx context.Context) ([]Group, error) {
+	var r struct {
+		Items []Group `json:"items"`
+	}
+	return r.Items, c.do(ctx, http.MethodGet, "/groups", body{}, "", &r)
+}
+
+// ScanAllowed tells whether the key may scan and the AI may read receipts.
+func (c *Client) ScanAllowed(ctx context.Context) (bool, error) {
+	var r struct {
+		Consents    []string `json:"consents"`
+		Selected    string   `json:"selected"`
+		SelectedKey string   `json:"selectedKey"`
+	}
+	err := c.do(ctx, http.MethodGet, "/me/receipt-model", body{}, "", &r)
+	return r.SelectedKey != "" || slices.Contains(r.Consents, r.Selected), err
 }
 
 // Scan has the AI read a receipt. Nothing is booked. Scanning the same file

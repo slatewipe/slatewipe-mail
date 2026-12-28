@@ -52,6 +52,8 @@ func TestRunArguments(t *testing.T) {
 		"--days must be":   {"--days", "0"},
 		"--max must be":    {"--max", "0"},
 		"needs a terminal": {},
+		"questions and":    {"init"},
+		"argument \"x\"":   {"init", "x"},
 	} {
 		if err := run(t.Context(), args, in, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", args, err, want)

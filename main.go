@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"iter"
 	"os"
 	"os/signal"
@@ -18,6 +19,7 @@ import (
 	"github.com/joern1811/slatewipe-mail/internal/mailbox"
 	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
 	"github.com/joern1811/slatewipe-mail/internal/state"
+	"github.com/joern1811/slatewipe-mail/internal/terminal"
 	"github.com/joern1811/slatewipe-mail/internal/text"
 )
 
@@ -35,9 +37,18 @@ func main() {
 	}
 }
 
+const configUsage = "settings `file` (default ~/.config/slatewipe-mail/config.toml)"
+
 func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
+	if len(args) > 0 && args[0] == "init" {
+		return initialize(ctx, args[1:], in, out)
+	}
 	flags := flag.NewFlagSet("slatewipe-mail", flag.ContinueOnError)
-	path := flags.String("config", "", "settings `file` (default ~/.config/slatewipe-mail/config.toml)")
+	path := flags.String("config", "", configUsage)
+	flags.Usage = func() {
+		_, _ = io.WriteString(flags.Output(), "slatewipe-mail init   ask for the settings\nslatewipe-mail        book the invoices\n\n")
+		flags.PrintDefaults()
+	}
 	days := flags.Int("days", 90, "read mails of the last `n` days")
 	limit := flags.Int("max", 10, "read at most `n` invoices")
 	dryRun := flags.Bool("dry-run", false, "only list the invoices, send nothing to Slatewipe")
@@ -54,7 +65,7 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 		return errors.New("--max must be at least 1")
 	}
 	// Every booking needs an answer, so this does not run in cron jobs.
-	if info, err := in.Stat(); !*dryRun && (err != nil || info.Mode()&os.ModeCharDevice == 0) {
+	if !*dryRun && !isTerminal(in) {
 		return errors.New("booking asks about every invoice and needs a terminal, use --dry-run without one")
 	}
 	if *path == "" {
@@ -64,6 +75,9 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 		}
 	}
 	cfg, err := config.Load(*path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errors.New("there are no settings yet, start with: slatewipe-mail init")
+	}
 	if err != nil {
 		return err
 	}
@@ -77,17 +91,21 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	folder, err := mailbox.Open(ctx, cfg.Mail.Server, cfg.Mail.User, password, cfg.Mail.Folder)
+	box, err := mailbox.SignIn(ctx, cfg.Mail.Server, cfg.Mail.User, password)
 	if err != nil {
 		return err
 	}
-	defer folder.Close()
+	defer box.Close()
+	folder, err := box.Open(cfg.Mail.Folder)
+	if err != nil {
+		return err
+	}
 	fmt.Fprintf(out, "Folder %q, mails of the last %d days\n", text.Clean(cfg.Mail.Folder), *days)
 	mails := folder.Mails(time.Now().AddDate(0, 0, -*days))
 	if *dryRun {
 		return list(out, mails)
 	}
-	b.Term = book.NewTerminal(in, out)
+	b.Term = terminal.New(in, out)
 	return bookAll(ctx, b, mails, *limit)
 }
 

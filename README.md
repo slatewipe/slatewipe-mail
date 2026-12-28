@@ -3,7 +3,7 @@
 Books invoices from a mail folder in [Slatewipe](https://slatewipe.app), an app for shared expenses. It is a small
 example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 
-> Work in progress: there is no setup command and no release yet.
+> Work in progress: there is no release yet.
 
 ```
 2 new invoices, up to 2 scans to read
@@ -22,27 +22,35 @@ example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 You need Slatewipe Premium for the API and the scans.
 
 1. Create a folder named “Slatewipe” in your mailbox and move invoices there, by hand or with a filter rule.
-2. In Slatewipe on the web, create an API key that may read, write and scan receipts. Also allow an AI provider to read
-   your receipts once.
-3. Create `~/.config/slatewipe-mail/config.toml`:
-
-   ```toml
-   [mail]
-   server = "imap.example.com:993"
-   user = "anna@example.com"
-   folder = "Slatewipe"
-   password_command = "pass show mail/slatewipe"
-
-   [slatewipe]
-   key_command = "pass show slatewipe/api-key"
-   group = "ID of the group"
-   # paid_by = "ID of the member who pays"   # you, if missing
-   ```
-
-   The [API guide](https://slatewipe.app/help/en/api.html) shows how to look up the IDs. Password and key never go into
-   this file. They are the first line that each command prints, or the environment variables `SLATEWIPE_MAIL_PASSWORD`
-   and `SLATEWIPE_API_KEY`.
+2. In Slatewipe on the web, create an API key with the rights “Read and write” and “Scan receipts”. Also allow an AI
+   provider to read your receipts, under Account, “AI for receipts”.
+3. Run `go run . init`. It asks for your mailbox, the folder, the key, the group and who pays, and tests both accounts.
 4. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
+
+Run `init` again to change something; Enter keeps a value.
+
+### Settings
+
+`init` writes `~/.config/slatewipe-mail/config.toml`. You can also edit it yourself:
+
+```toml
+[mail]
+server = "imap.example.com:993"
+user = "anna@example.com"
+folder = "Slatewipe"
+password_command = "pass show mail/slatewipe"
+
+[slatewipe]
+url = "https://slatewipe.app"
+key_command = "pass show slatewipe/api-key"
+group = "ID of the group"
+paid_by = "ID of the member who pays"
+```
+
+Password and key are never in this file. They are the first line that each command prints. On a Mac, `init` can save them
+in the keychain and fills in the commands. That does not work for passwords with letters like ä or é, because macOS
+prints them encoded. The environment variables `SLATEWIPE_MAIL_PASSWORD` and `SLATEWIPE_API_KEY`
+go before the commands.
 
 Your mail provider has to allow IMAP with a password. Gmail needs an app password; GMX and WEB.DE need IMAP turned on
 in their settings. Outlook.com and Microsoft 365 do not work, because they only allow signing in through Microsoft.

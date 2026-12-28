@@ -15,7 +15,7 @@ import (
 )
 
 // serve starts an IMAP server with the folder "Rechnungen für uns".
-func serve(t *testing.T, mails map[string]time.Time) (string, *tls.Config, *memory.Mailbox) {
+func serve(t *testing.T, mails map[string]time.Time, folders ...string) (string, *tls.Config, *memory.Mailbox) {
 	t.Helper()
 	be := memory.New()
 	user, err := be.Login(nil, "username", "password")
@@ -24,6 +24,11 @@ func serve(t *testing.T, mails map[string]time.Time) (string, *tls.Config, *memo
 	}
 	if err = user.CreateMailbox("Rechnungen für uns"); err != nil {
 		t.Fatal(err)
+	}
+	for _, name := range folders {
+		if err = user.CreateMailbox(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	box, err := user.GetMailbox("Rechnungen für uns")
 	if err != nil {
@@ -58,11 +63,15 @@ func TestFolder(t *testing.T) {
 		build("new", part("application/pdf", `attachment; filename="a.pdf"`, pdf)): now.AddDate(0, 0, -1),
 		build("old", part("application/pdf", `attachment; filename="b.pdf"`, pdf)): now.AddDate(0, 0, -200),
 	})
-	f, err := open(t.Context(), addr, "username", "password", "Rechnungen für uns", tlsConfig)
+	b, err := signIn(t.Context(), addr, "username", "password", tlsConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer b.Close()
+	f, err := b.Open("Rechnungen für uns")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var subjects []string
 	for m, err := range f.Mails(now.AddDate(0, 0, -90)) {
 		if err != nil {
@@ -98,7 +107,11 @@ func TestOpenFails(t *testing.T) {
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := open(t.Context(), addr, "username", tt.password, tt.folder, tt.tls)
+			b, err := signIn(t.Context(), addr, "username", tt.password, tt.tls)
+			if err == nil {
+				defer b.Close()
+				_, err = b.Open(tt.folder)
+			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want %q", err, tt.want)
 			}
@@ -112,7 +125,11 @@ func TestOpenFails(t *testing.T) {
 func TestCanceled(t *testing.T) {
 	addr, tlsConfig, _ := serve(t, map[string]time.Time{build("a"): time.Now()})
 	ctx, cancel := context.WithCancel(t.Context())
-	f, err := open(ctx, addr, "username", "password", "Rechnungen für uns", tlsConfig)
+	b, err := signIn(ctx, addr, "username", "password", tlsConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := b.Open("Rechnungen für uns")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,6 +138,23 @@ func TestCanceled(t *testing.T) {
 	for _, err := range f.Mails(time.Now().AddDate(0, 0, -1)) {
 		if err == nil {
 			t.Error("reading went on after the interruption")
+		}
+	}
+}
+
+func TestFind(t *testing.T) {
+	addr, tlsConfig, _ := serve(t, nil, "INBOX.Slatewipe", "Work/Bills", "Home/Bills", "Slate")
+	b, err := signIn(t.Context(), addr, "username", "password", tlsConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for name, want := range map[string]string{
+		"INBOX.Slatewipe": "INBOX.Slatewipe", "Rechnungen für uns": "Rechnungen für uns", "slate": "Slate",
+		"bills": "", "Nope": "",
+	} {
+		if got, err := b.Find(name); got != want || (err != nil) != (want == "") {
+			t.Errorf("Find(%q) = %q, %v, want %q", name, got, err, want)
 		}
 	}
 }

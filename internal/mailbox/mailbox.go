@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"iter"
 	"net"
+	"strings"
 	"time"
 
 	"github.com/emersion/go-imap"
@@ -21,39 +22,80 @@ const (
 	maxMail = 60 << 20
 )
 
-type Folder struct {
+// Mailbox is a signed-in connection. Close it when done.
+type Mailbox struct {
 	c    *client.Client
 	stop func() bool
 }
 
-// Open signs in and opens the folder read-only. The connection is encrypted
-// from the start; without a valid certificate the password is not sent.
-func Open(ctx context.Context, server, user, password, folder string) (*Folder, error) {
-	return open(ctx, server, user, password, folder, nil)
+// SignIn connects with encryption from the start; without a valid certificate
+// the password is not sent.
+func SignIn(ctx context.Context, server, user, password string) (*Mailbox, error) {
+	return signIn(ctx, server, user, password, nil)
 }
 
-func open(ctx context.Context, server, user, password, folder string, tlsConfig *tls.Config) (*Folder, error) {
+func signIn(ctx context.Context, server, user, password string, tlsConfig *tls.Config) (*Mailbox, error) {
 	c, err := client.DialWithDialerTLS(&net.Dialer{Timeout: timeout}, server, tlsConfig)
 	if err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", server, err)
 	}
 	c.Timeout = timeout
-	f := &Folder{c: c, stop: context.AfterFunc(ctx, func() { _ = c.Terminate() })}
+	b := &Mailbox{c: c, stop: context.AfterFunc(ctx, func() { _ = c.Terminate() })}
 	if err := c.Login(user, password); err != nil {
-		f.Close()
+		b.Close()
 		return nil, fmt.Errorf("sign in as %s: %w", user, err)
 	}
-	if _, err := c.Select(folder, true); err != nil { // true: EXAMINE, read-only
-		f.Close()
-		return nil, fmt.Errorf("open folder %q: %w", folder, err)
-	}
-	return f, nil
+	return b, nil
 }
 
-func (f *Folder) Close() {
-	f.stop()
-	_ = f.c.Logout()
+func (b *Mailbox) Close() {
+	b.stop()
+	_ = b.c.Logout()
 }
+
+// Find returns the full name of a folder. Some servers keep all folders inside
+// the inbox: there, "Slatewipe" is "INBOX.Slatewipe".
+func (b *Mailbox) Find(name string) (string, error) {
+	folders := make(chan *imap.MailboxInfo, 10)
+	done := make(chan error, 1)
+	go func() { done <- b.c.List("", "*", folders) }()
+	var similar []string
+	exact := false
+	for f := range folders {
+		last := f.Name
+		if f.Delimiter != "" {
+			last = f.Name[strings.LastIndex(f.Name, f.Delimiter)+1:]
+		}
+		if f.Name == name {
+			exact = true
+		} else if strings.EqualFold(last, name) {
+			similar = append(similar, f.Name)
+		}
+	}
+	if err := <-done; err != nil {
+		return "", fmt.Errorf("list folders: %w", err)
+	}
+	switch {
+	case exact:
+		return name, nil
+	case len(similar) == 1:
+		return similar[0], nil
+	case len(similar) > 1:
+		return "", fmt.Errorf("there are several folders with this name: %s", strings.Join(similar, ", "))
+	}
+	return "", fmt.Errorf("there is no folder %q", name)
+}
+
+// Open opens a folder read-only.
+func (b *Mailbox) Open(folder string) (*Folder, error) {
+	if _, err := b.c.Select(folder, true); err != nil { // true: EXAMINE
+		return nil, fmt.Errorf("open folder %q: %w", folder, err)
+	}
+	return &Folder{b.c}, nil
+}
+
+// Folder is valid until its mailbox is closed.
+type Folder struct{ c *client.Client }
 
 // Mails returns the mails received since then, oldest first and one at a time.
 // A mail that cannot be read is an error, but does not end the sequence;
