@@ -104,7 +104,7 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	filters := make([]mailbox.Filter, len(cfg.Rules))
 	for i, r := range cfg.Rules {
 		fmt.Fprintf(out, "  Rule %d: %s\n", i+1, text.Line(r.String()))
-		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject}
+		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject, Body: r.Body}
 	}
 	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), filters)
 	if *dryRun {

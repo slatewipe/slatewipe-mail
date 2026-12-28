@@ -132,6 +132,9 @@ func (f *Folder) Mails(since time.Time, filters []Filter) iter.Seq2[Mail, error]
 			}
 			m, err := f.fetch(h.uid)
 			m.Rule = rule
+			if err == nil && filters[rule].Body && len(m.Invoices) == 0 {
+				m.useText()
+			}
 			if !yield(m, err) || f.c.State() == imap.LogoutState {
 				return
 			}

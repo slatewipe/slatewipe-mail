@@ -20,6 +20,7 @@ import (
 type Filter struct {
 	From    []string // addresses, or domains including their subdomains
 	Subject []string // the subject contains one of these, in any case
+	Body    bool     // without an attachment, the text of the mail is the invoice
 }
 
 func (f Filter) Match(address, subject string) bool {

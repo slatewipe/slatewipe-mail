@@ -85,7 +85,7 @@ func TestSaveAndLoad(t *testing.T) {
 	c.Mail.Server, c.Mail.User = "imap.example.com:993", "anna@example.com"
 	c.Rules = []Rule{
 		{From: []string{"example.com"}, Subject: []string{`"Rechnung"`, "bill"}, Group: "g", PaidBy: "m"},
-		{From: []string{"hotel.example"}, Group: "h"},
+		{From: []string{"hotel.example"}, Body: true, Group: "h"},
 	}
 	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
 	if err = Save(path, c); err != nil {

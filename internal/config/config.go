@@ -35,10 +35,11 @@ type Config struct {
 }
 
 // Rule selects mails and says where their invoices go. The first rule that
-// fits a mail counts. See mailbox.Filter for From and Subject.
+// fits a mail counts. See mailbox.Filter for From, Subject and Body.
 type Rule struct {
 	From    []string `toml:"from,omitempty"`
 	Subject []string `toml:"subject,omitempty"`
+	Body    bool     `toml:"body,omitempty"`
 	Group   string   `toml:"group"`   // ID, so that renaming the group changes nothing
 	PaidBy  string   `toml:"paid_by"` // member ID; empty: the owner of the key
 }

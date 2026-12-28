@@ -29,7 +29,7 @@ no date     Ben · "Fwd" (rule 1)
 no date     Shop · "Hi" (rule 1)
             x.pdf: not a readable PDF
 no date     Shop · "News" (rule 1)
-            no invoice attached
+            no invoice attached. Is it in the text? Then add body = true to the rule
 
 1 invoice, up to 1 scan to read.
 `

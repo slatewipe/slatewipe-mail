@@ -14,6 +14,8 @@ import (
 	"github.com/emersion/go-message"
 	_ "github.com/emersion/go-message/charset" // subjects and names in old encodings
 	"github.com/emersion/go-message/mail"
+
+	"github.com/joern1811/slatewipe-mail/internal/mailtext"
 )
 
 const (
@@ -22,6 +24,7 @@ const (
 	maxImage = 5 << 20
 	// minInline separates logos from photos: Apple Mail embeds both.
 	minInline = 100 << 10
+	maxText   = 2 << 20
 	// maxDepth limits mails forwarded inside mails.
 	maxDepth = 5
 )
@@ -32,6 +35,9 @@ type Mail struct {
 	Invoices      []Attachment
 	Skipped       []Skipped
 	Rule          int // index of the filter that selected it
+
+	id          string // Message-ID
+	plain, html string
 }
 
 // Attachment is a file that Slatewipe can read.
@@ -39,6 +45,7 @@ type Attachment struct {
 	Name string
 	Type string // from the content, not from what the mail says
 	Data []byte
+	mail string // the invoice is the text of the mail with this ID
 }
 
 // Skipped is an attachment that looks like an invoice but cannot be used.
@@ -47,8 +54,29 @@ type Skipped struct{ Name, Reason string }
 // Key identifies an invoice by its content, so that the same file counts once,
 // even if it arrives twice or was forwarded.
 func (a Attachment) Key() string {
+	if a.mail != "" { // not the PDF: later versions may write it differently
+		sum := sha256.Sum256([]byte("mail\n" + a.mail))
+		return hex.EncodeToString(sum[:])
+	}
 	sum := sha256.Sum256(a.Data)
 	return hex.EncodeToString(sum[:])
+}
+
+// useText makes the text of the mail the invoice.
+func (m *Mail) useText() {
+	body := mailtext.Choose(m.plain, m.html)
+	if body == "" {
+		return
+	}
+	id := m.id
+	if id == "" {
+		id = m.Date.UTC().String() + "\n" + m.Subject + "\n" + body
+	}
+	head := "From: " + m.From + "\nSubject: " + m.Subject + "\n"
+	if !m.Date.IsZero() {
+		head += "Date: " + m.Date.Format(time.DateOnly) + "\n"
+	}
+	m.Invoices = []Attachment{{Name: "text of the mail", Type: "application/pdf", Data: mailtext.PDF(head + "\n" + body), mail: id}}
 }
 
 // Parse reads a mail and picks the attachments that may be invoices.
@@ -61,6 +89,7 @@ func Parse(r io.Reader) (Mail, error) {
 	h := mail.Header{Header: e.Header}
 	m.Subject, _ = h.Subject()
 	m.Date, _ = h.Date()
+	m.id, _ = h.MessageID()
 	name, address := sender(h)
 	m.From = cmp.Or(name, address)
 	return m, m.collect(e, 0)
@@ -68,7 +97,7 @@ func Parse(r io.Reader) (Mail, error) {
 
 func (m *Mail) collect(e *message.Entity, depth int) error {
 	err := e.Walk(func(_ []int, part *message.Entity, err error) error {
-		// An unknown charset only concerns text, which nobody reads here.
+		// An unknown charset only garbles some letters of the text.
 		if err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
 			return err
 		}
@@ -89,6 +118,19 @@ func (m *Mail) collect(e *message.Entity, depth int) error {
 		return fmt.Errorf("read mail: %w", err)
 	}
 	return nil
+}
+
+func (m *Mail) addText(part *message.Entity, data []byte) {
+	declared, _, _ := part.Header.ContentType()
+	if disposition, _, _ := part.Header.ContentDisposition(); disposition == "attachment" || len(data) > maxText {
+		return
+	}
+	switch declared {
+	case "text/html":
+		m.html += string(data)
+	case "text/plain", "":
+		m.plain += string(data) + "\n"
+	}
 }
 
 func (m *Mail) add(part *message.Entity) error {
@@ -112,6 +154,7 @@ func (m *Mail) add(part *message.Entity) error {
 		if strings.HasSuffix(strings.ToLower(name), ".pdf") {
 			m.Skipped = append(m.Skipped, Skipped{name, "not a readable PDF"})
 		}
+		m.addText(part, data)
 		return nil
 	}
 	if name == "" {

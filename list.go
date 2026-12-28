@@ -38,7 +38,7 @@ func list(out io.Writer, mails iter.Seq2[mailbox.Mail, error]) error {
 			fmt.Fprintf(out, "            %s: %s\n", text.Clean(s.Name), s.Reason)
 		}
 		if len(m.Invoices)+len(m.Skipped) == 0 {
-			fmt.Fprintln(out, "            no invoice attached")
+			fmt.Fprintln(out, "            no invoice attached. Is it in the text? Then add body = true to the rule")
 		}
 	}
 	fmt.Fprintf(out, "\n%s, up to %s to read.\n", count(invoices, "invoice"), count(invoices, "scan"))

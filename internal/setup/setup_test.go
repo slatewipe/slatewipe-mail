@@ -88,15 +88,15 @@ func TestRun(t *testing.T) {
 		want    config.Config // empty: error
 		output  string
 	}{
-		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\necho slw_right\n\n\n2\n\n\n", full, "app password"},
+		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\necho slw_right\n\n\n\n2\n\n\n", full, "app password"},
 		"again, only Enter":   {ok, full, "\n\n\n\n\n\n", full, "[echo right]"},
-		"someone else pays":   {ok, full, "\n\n\n\n\nc\n\n\n\n1\n\n", ben, "1) Ben"},
+		"someone else pays":   {ok, full, "\n\n\n\n\nc\n\n\n\n\n1\n\n", ben, "1) Ben"},
 		"wrong password":      {ok, full, "\n\necho wrong\n\n\necho right\n\n\n\n", full, "wrong password"},
 		"command fails":       {ok, full, "\n\nfalse\n\n\necho right\n\n\n\n", full, "run mail.password_command"},
 		"wrong key":           {ok, full, "\n\n\n\necho no\necho slw_right\n\n", full, "wrong key"},
 		"wrong folder":        {ok, full, "\n\n\nNope\nSlatewipe\n\n\n", full, "no folder"},
-		"wrong group":         {ok, full, "\n\n\n\n\nc\n\n\n3\nx\n0\n2\n\n\n", full, "from 1 to 2"},
-		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\necho slw_right\n\n\n2\n\n\n", full, "only allow signing in"},
+		"wrong group":         {ok, full, "\n\n\n\n\nc\n\n\n\n3\nx\n0\n2\n\n\n", full, "from 1 to 2"},
+		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\necho slw_right\n\n\n\n2\n\n\n", full, "only allow signing in"},
 		"server without port": {ok, full, "\nimap.gmail.com\n\n\n\n\n", full, ""},
 		"no consent yet":      {fakeAPI{groups: groups}, full, "\n\n\n\n\n\n", full, "allow the AI provider"},
 		"no right to scan":    {fakeAPI{groups: groups, scanErr: &slatewipe.Error{Status: 403}}, full, "\n\n\n\n\n", config.Config{}, "may not scan"},
@@ -232,14 +232,15 @@ func TestRules(t *testing.T) {
 		want    []config.Rule
 		output  string
 	}{
-		"first and second":     {nil, "power.example\n\n2\n\na\nhotel.example\n\n1\n\n\n", []config.Rule{power, hotel}, "→ Weekend, paid by Anna"},
+		"first and second":     {nil, "power.example\n\n\n2\n\na\nhotel.example\n\n\n1\n\n\n", []config.Rule{power, hotel}, "→ Weekend, paid by Anna"},
 		"keep":                 {[]config.Rule{power, hotel}, "\n", []config.Rule{power, hotel}, "1) from power.example\n"},
 		"remove":               {[]config.Rule{power, hotel}, "r\n3\n1\n\n", []config.Rule{hotel}, "from 1 to 2"},
-		"change":               {[]config.Rule{power, power}, "c\n2\nhotel.example\n\n1\n\n\n", []config.Rule{power, hotel}, ""},
-		"remove the last":      {[]config.Rule{power}, "r\nhotel.example\n\n1\n\n\n", []config.Rule{hotel}, ""},
-		"all mails to the end": {[]config.Rule{rest}, "a\npower.example\n\n2\n\n\n", []config.Rule{power, rest}, "all other mails"},
+		"change":               {[]config.Rule{power, power}, "c\n2\nhotel.example\n\n\n1\n\n\n", []config.Rule{power, hotel}, ""},
+		"remove the last":      {[]config.Rule{power}, "r\nhotel.example\n\n\n1\n\n\n", []config.Rule{hotel}, ""},
+		"all mails to the end": {[]config.Rule{rest}, "a\npower.example\n\n\n2\n\n\n", []config.Rule{power, rest}, "all other mails"},
+		"in the text":          {[]config.Rule{power}, "c\n\n\n2\n\n\n\n", []config.Rule{{From: power.From, Body: true, Group: "g2", PaidBy: "a"}}, "In the text of the mail"},
 		"group is gone":        {[]config.Rule{power, gone}, "\nr\n2\n\n", []config.Rule{power}, "no longer in this group"},
-		"payer has left":       {[]config.Rule{left}, "\nc\n\n\n\n\n\n", []config.Rule{power}, "has left"},
+		"payer has left":       {[]config.Rule{left}, "\nc\n\n\n\n\n\n\n", []config.Rule{power}, "has left"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

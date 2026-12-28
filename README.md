@@ -50,7 +50,9 @@ group = "ID of the group “Flat share”"
 paid_by = "ID of the member who pays"
 
 [[rules]]
-from = ["hotel.example"]
+from = ["service@paypal.example"]
+subject = ["Spotify"]
+body = true
 group = "ID of the group “Weekend in Lisbon”"
 paid_by = "ID of the member who pays"
 ```
@@ -59,7 +61,9 @@ The rules say which mails count and where their invoices go. The first rule that
 
 - `from`: addresses, or domains including their subdomains.
 - `subject`: the subject contains one of these texts, in upper or lower case.
-- If you set both, both have to fit. If you set neither, the rule takes all other mails in the folder. It must be the
+- `body`: set it to `true` if the invoice is written in the mail instead of attached. If nothing is attached, the tool
+  makes a PDF of the text, without links, because they may sign people in. The PDF only knows Western European letters.
+- If you set `from` and `subject`, both have to fit. If you set neither, the rule takes all other mails in the folder. It must be the
   last rule, and it is not allowed for the inbox.
 
 Password and key are never in this file. They are the first line that each command prints. On a Mac, `init` can save them

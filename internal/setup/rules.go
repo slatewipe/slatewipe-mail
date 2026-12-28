@@ -120,6 +120,16 @@ func (s *Setup) rule(ctx context.Context, r config.Rule, folder string, senders 
 	if err := s.selection(ctx, &r, folder, senders); err != nil {
 		return r, err
 	}
+	current := 0
+	if r.Body {
+		current = 1
+	}
+	s.Term.Printf("\n     Where is the invoice in these mails?\n")
+	i, err := s.Term.Choose(ctx, "Invoice", []string{"Attached", "In the text of the mail, if nothing is attached"}, current)
+	if err != nil {
+		return r, err
+	}
+	r.Body = i == 1
 	return r, s.group(ctx, &r, groups)
 }
 
