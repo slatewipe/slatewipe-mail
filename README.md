@@ -9,10 +9,10 @@ example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 ```
 2 new invoices, up to 2 scans to read
 
-1/2  Stadtwerke Köln · "Your invoice for December"
+1/2  Stadtwerke Musterstadt · "Your invoice for December"
      invoice-1224.pdf
      Reading …
-     Stadtwerke Köln   84.60 EUR   2026-12-20   housing
+     Stadtwerke Musterstadt   84.60 EUR   2026-12-20   housing
      → Flat share: paid by Anna, split equally between Anna, Ben, Clara
      [b]ook  [e]dit  [s]kip  [q]uit: b
      Booked, invoice attached.
