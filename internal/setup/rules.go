@@ -19,6 +19,7 @@ const maxSenders = 20
 
 // rules asks which mails go to which group.
 func (s *Setup) rules(ctx context.Context, c *config.Config, senders []mailbox.Sender, groups []slatewipe.Group) error {
+	c.Rules = slices.Clone(c.Rules) // the caller keeps the present settings
 	s.Term.Printf("\n3/3  Which mails go to which group? The first rule that fits a mail counts.\n")
 	for {
 		if len(c.Rules) == 0 {
