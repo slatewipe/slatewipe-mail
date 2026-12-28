@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joern1811/slatewipe-mail/internal/mailbox"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
 )
 
 func TestList(t *testing.T) {
@@ -58,5 +58,19 @@ func TestRunArguments(t *testing.T) {
 		if err := run(t.Context(), args, in, &strings.Builder{}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: got %v, want %q", args, err, want)
 		}
+	}
+}
+
+func TestVersion(t *testing.T) {
+	old := version
+	defer func() { version = old }()
+	version = "1.2.3"
+	var out strings.Builder
+	if err := run(t.Context(), []string{"version"}, nil, &out); err != nil || out.String() != "slatewipe-mail 1.2.3\n" {
+		t.Errorf("got %q, %v", out.String(), err)
+	}
+	version = ""
+	if currentVersion() == "" {
+		t.Error("a build without a release needs some version")
 	}
 }

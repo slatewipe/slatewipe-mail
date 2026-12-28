@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/joern1811/slatewipe-mail/internal/atomicfile"
+	"github.com/slatewipe/slatewipe-mail/internal/atomicfile"
 )
 
 type Stage string

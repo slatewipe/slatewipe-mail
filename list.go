@@ -5,8 +5,8 @@ import (
 	"io"
 	"iter"
 
-	"github.com/joern1811/slatewipe-mail/internal/mailbox"
-	"github.com/joern1811/slatewipe-mail/internal/text"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
+	"github.com/slatewipe/slatewipe-mail/internal/text"
 )
 
 // list prints what a real run would offer to book.

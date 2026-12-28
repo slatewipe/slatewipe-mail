@@ -11,17 +11,31 @@ import (
 	"iter"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"slices"
 	"time"
 
-	"github.com/joern1811/slatewipe-mail/internal/book"
-	"github.com/joern1811/slatewipe-mail/internal/config"
-	"github.com/joern1811/slatewipe-mail/internal/mailbox"
-	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
-	"github.com/joern1811/slatewipe-mail/internal/state"
-	"github.com/joern1811/slatewipe-mail/internal/terminal"
-	"github.com/joern1811/slatewipe-mail/internal/text"
+	"github.com/slatewipe/slatewipe-mail/internal/book"
+	"github.com/slatewipe/slatewipe-mail/internal/config"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
+	"github.com/slatewipe/slatewipe-mail/internal/slatewipe"
+	"github.com/slatewipe/slatewipe-mail/internal/state"
+	"github.com/slatewipe/slatewipe-mail/internal/terminal"
+	"github.com/slatewipe/slatewipe-mail/internal/text"
 )
+
+// version is set when a release is built.
+var version string
+
+func currentVersion() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok { // installed with "go install"
+		return info.Main.Version
+	}
+	return "unknown"
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -43,10 +57,14 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if len(args) > 0 && args[0] == "init" {
 		return initialize(ctx, args[1:], in, out)
 	}
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		fmt.Fprintln(out, "slatewipe-mail", currentVersion())
+		return nil
+	}
 	flags := flag.NewFlagSet("slatewipe-mail", flag.ContinueOnError)
 	path := flags.String("config", "", configUsage)
 	flags.Usage = func() {
-		_, _ = io.WriteString(flags.Output(), "slatewipe-mail init   ask for the settings\nslatewipe-mail        book the invoices\n\n")
+		_, _ = io.WriteString(flags.Output(), "slatewipe-mail init   ask for the settings\nslatewipe-mail        book the invoices\nslatewipe-mail version\n\n")
 		flags.PrintDefaults()
 	}
 	days := flags.Int("days", 90, "read mails of the last `n` days")

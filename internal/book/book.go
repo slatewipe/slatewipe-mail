@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/joern1811/slatewipe-mail/internal/mailbox"
-	"github.com/joern1811/slatewipe-mail/internal/money"
-	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
-	"github.com/joern1811/slatewipe-mail/internal/state"
-	"github.com/joern1811/slatewipe-mail/internal/terminal"
-	"github.com/joern1811/slatewipe-mail/internal/text"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
+	"github.com/slatewipe/slatewipe-mail/internal/money"
+	"github.com/slatewipe/slatewipe-mail/internal/slatewipe"
+	"github.com/slatewipe/slatewipe-mail/internal/state"
+	"github.com/slatewipe/slatewipe-mail/internal/terminal"
+	"github.com/slatewipe/slatewipe-mail/internal/text"
 )
 
 // API is what booking needs from Slatewipe.

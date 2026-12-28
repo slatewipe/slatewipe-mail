@@ -15,7 +15,7 @@ import (
 	_ "github.com/emersion/go-message/charset" // subjects and names in old encodings
 	"github.com/emersion/go-message/mail"
 
-	"github.com/joern1811/slatewipe-mail/internal/mailtext"
+	"github.com/slatewipe/slatewipe-mail/internal/mailtext"
 )
 
 const (

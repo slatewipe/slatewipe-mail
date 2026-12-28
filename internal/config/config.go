@@ -19,7 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/joern1811/slatewipe-mail/internal/atomicfile"
+	"github.com/slatewipe/slatewipe-mail/internal/atomicfile"
 )
 
 // The environment variables for the secrets go before the commands.

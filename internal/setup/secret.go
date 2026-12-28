@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/joern1811/slatewipe-mail/internal/config"
+	"github.com/slatewipe/slatewipe-mail/internal/config"
 )
 
 // secret asks where the password or key is kept and returns the command that

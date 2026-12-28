@@ -1,4 +1,4 @@
-module github.com/joern1811/slatewipe-mail
+module github.com/slatewipe/slatewipe-mail
 
 go 1.27.5
 

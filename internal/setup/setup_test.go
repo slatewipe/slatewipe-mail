@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/joern1811/slatewipe-mail/internal/config"
-	"github.com/joern1811/slatewipe-mail/internal/mailbox"
-	"github.com/joern1811/slatewipe-mail/internal/slatewipe"
-	"github.com/joern1811/slatewipe-mail/internal/terminal"
+	"github.com/slatewipe/slatewipe-mail/internal/config"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
+	"github.com/slatewipe/slatewipe-mail/internal/slatewipe"
+	"github.com/slatewipe/slatewipe-mail/internal/terminal"
 )
 
 type fakeBox struct{}

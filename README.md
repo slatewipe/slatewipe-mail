@@ -3,7 +3,8 @@
 Books invoices from your mailbox in [Slatewipe](https://slatewipe.app), an app for shared expenses. It is a small
 example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
 
-> Work in progress: there is no release yet.
+> An example, not a product: it comes without warranty and may change. If something does not work, please
+> [open an issue](https://github.com/slatewipe/slatewipe-mail/issues), without private mails, passwords or keys.
 
 ```
 2 new invoices, up to 2 scans to read
@@ -17,14 +18,25 @@ example of what you can do with the [Slatewipe API](https://slatewipe.app/docs).
      Booked, invoice attached.
 ```
 
+## Install
+
+On macOS and Linux with [Homebrew](https://brew.sh):
+
+```
+brew install slatewipe/tap/slatewipe-mail
+```
+
+Or download it from the [releases](https://github.com/slatewipe/slatewipe-mail/releases), or build it with Go:
+`go install github.com/slatewipe/slatewipe-mail@latest`. The Windows version is not tested yet.
+
 ## Set up
 
 You need Slatewipe Premium for the API and the scans.
 
 1. In Slatewipe on the web, create an API key with the rights “Read and write” and “Scan receipts”. Also allow an AI
    provider to read your receipts, under Account, “AI for receipts”.
-2. Run `go run . init`. It asks for your mailbox, the key, and which mails go to which group, and tests both accounts.
-3. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
+2. Run `slatewipe-mail init`. It asks for your mailbox, the key, and which mails go to which group, and tests both accounts.
+3. Run `slatewipe-mail --dry-run` to list the invoices without sending anything, then `slatewipe-mail` to book them.
 
 Run `init` again to change something; Enter keeps a value.
 
@@ -63,15 +75,16 @@ The rules say which mails count and where their invoices go. The first rule that
 - `subject`: the subject contains one of these texts, in upper or lower case.
 - `body`: set it to `true` if the invoice is written in the mail instead of attached. If nothing is attached, the tool
   makes a PDF of the text, without links, because they may sign people in. The PDF only knows Western European letters.
-- If you set `from` and `subject`, both have to fit. If you set neither, the rule takes all other mails in the folder. It must be the
-  last rule, and it is not allowed for the inbox.
+  The rest of the text stays, so the group also sees details like your name or a transaction number.
+- If you set `from` and `subject`, both have to fit. If you set neither, the rule takes all other mails in the folder. It
+  must be the last rule, and it is not allowed for the inbox.
 
 Password and key are never in this file. They are the first line that each command prints. On a Mac, `init` can save them
 in the keychain and fills in the commands. That does not work for passwords with letters like ä or é, because macOS
 prints them encoded. The environment variables `SLATEWIPE_MAIL_PASSWORD` and `SLATEWIPE_API_KEY`
 go before the commands.
 
-Your mail provider has to allow IMAP with a password. Gmail needs an app password; GMX and WEB.DE need IMAP turned on
+Your mail provider has to allow IMAP with a password. So far, only Gmail is tested with a real mailbox. Gmail needs an app password; GMX and WEB.DE need IMAP turned on
 in their settings. Outlook.com and Microsoft 365 do not work, because they only allow signing in through Microsoft.
 
 ## What it does with your mailbox

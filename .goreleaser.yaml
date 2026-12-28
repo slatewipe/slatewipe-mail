@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+project_name: slatewipe-mail
+
+before:
+  hooks:
+    - go mod verify
+
+builds:
+  - env: [CGO_ENABLED=0]
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{.Version}}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_
+      {{- if eq .Os "darwin" }}macos{{ else }}{{ .Os }}{{ end }}_
+      {{- if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  filters:
+    include: ["^feat", "^fix"]
+
+release:
+  github:
+    owner: slatewipe
+    name: slatewipe-mail
+  prerelease: auto
+
+# A formula, not a cask: macOS blocks unsigned programs from casks. GoReleaser
+# calls "brews" deprecated, but it stays in version 2.
+brews:
+  - repository:
+      owner: slatewipe
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Formula
+    skip_upload: auto # not for pre-releases
+    homepage: https://github.com/slatewipe/slatewipe-mail
+    description: Books invoices from your mailbox in Slatewipe
+    license: MIT
+    test: system bin/"slatewipe-mail", "version"
