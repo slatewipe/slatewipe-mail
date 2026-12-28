@@ -26,8 +26,10 @@ On macOS and Linux with [Homebrew](https://brew.sh):
 brew install slatewipe/tap/slatewipe-mail
 ```
 
-Or download it from the [releases](https://github.com/slatewipe/slatewipe-mail/releases), or build it with Go:
-`go install github.com/slatewipe/slatewipe-mail@latest`. The Windows version is not tested yet.
+For Linux and Windows, there are also [downloads](https://github.com/slatewipe/slatewipe-mail/releases). The Windows
+version is not tested yet. On a Mac, use Homebrew: macOS blocks the download, because the program is not signed.
+
+With Go: `go install github.com/slatewipe/slatewipe-mail@latest`
 
 ## Set up
 
