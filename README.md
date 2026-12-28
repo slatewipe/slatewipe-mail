@@ -23,8 +23,7 @@ You need Slatewipe Premium for the API and the scans.
 
 1. In Slatewipe on the web, create an API key with the rights “Read and write” and “Scan receipts”. Also allow an AI
    provider to read your receipts, under Account, “AI for receipts”.
-2. Run `go run . init`. It asks for your mailbox, whose mails contain invoices, the key, the group and who pays, and
-   tests both accounts.
+2. Run `go run . init`. It asks for your mailbox, the key, and which mails go to which group, and tests both accounts.
 3. Run `go run . --dry-run` to list the invoices without sending anything, then `go run .` to book them.
 
 Run `init` again to change something; Enter keeps a value.
@@ -38,23 +37,30 @@ Run `init` again to change something; Enter keeps a value.
 server = "imap.example.com:993"
 user = "anna@example.com"
 folder = "INBOX"
-from = ["stadtwerke.example", "billing@shop.example"]
-subject = ["invoice", "Rechnung"]
 password_command = "pass show mail/slatewipe"
 
 [slatewipe]
 url = "https://slatewipe.app"
 key_command = "pass show slatewipe/api-key"
-group = "ID of the group"
+
+[[rules]]
+from = ["stadtwerke.example", "billing@shop.example"]
+subject = ["invoice", "Rechnung"]
+group = "ID of the group “Flat share”"
+paid_by = "ID of the member who pays"
+
+[[rules]]
+from = ["hotel.example"]
+group = "ID of the group “Weekend in Lisbon”"
 paid_by = "ID of the member who pays"
 ```
 
-These settings select the mails:
+The rules say which mails count and where their invoices go. The first rule that fits a mail wins.
 
 - `from`: addresses, or domains including their subdomains.
 - `subject`: the subject contains one of these texts, in upper or lower case.
-- If you set both, both have to fit. If you set neither, every mail in the folder counts. That is only allowed for a
-  folder of its own, not for the inbox.
+- If you set both, both have to fit. If you set neither, the rule takes all other mails in the folder. It must be the
+  last rule, and it is not allowed for the inbox.
 
 Password and key are never in this file. They are the first line that each command prints. On a Mac, `init` can save them
 in the keychain and fills in the commands. That does not work for passwords with letters like ä or é, because macOS

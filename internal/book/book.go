@@ -27,25 +27,36 @@ type API interface {
 }
 
 type Booker struct {
-	API    API
-	Done   *state.Store
+	API     API
+	Done    *state.Store
+	Targets []Target // by mailbox.Mail.Rule
+	Term    *terminal.Terminal
+}
+
+// Target is where the invoices of a rule go.
+type Target struct {
 	Group  slatewipe.Group
 	PaidBy string // member ID
-	Term   *terminal.Terminal
+}
+
+// booking handles one mail.
+type booking struct {
+	*Booker
+	Target
 }
 
 // Check finds problems with the settings before anything is scanned.
-func (b *Booker) Check() error {
-	for _, m := range b.Group.Members {
-		if m.ID != b.PaidBy {
+func (t Target) Check() error {
+	for _, m := range t.Group.Members {
+		if m.ID != t.PaidBy {
 			continue
 		}
 		if m.Left {
-			return fmt.Errorf("slatewipe.paid_by: %s has left the group", m.Name)
+			return fmt.Errorf("%s, who should pay, has left the group %q", m.Name, t.Group.Name)
 		}
 		return nil
 	}
-	return fmt.Errorf("slatewipe.paid_by %q is not a member of the group %q", b.PaidBy, b.Group.Name)
+	return fmt.Errorf("paid_by %q is not a member of the group %q", t.PaidBy, t.Group.Name)
 }
 
 // New returns the mail with only the invoices that are not finished yet.
@@ -64,7 +75,7 @@ func (b *Booker) New(m mailbox.Mail) mailbox.Mail {
 func (b *Booker) Run(ctx context.Context, mails []mailbox.Mail) error {
 	for i, m := range mails {
 		b.Term.Printf("\n%d/%d  %s · %q\n", i+1, len(mails), text.Clean(m.From), text.Clean(m.Subject))
-		err := b.mail(ctx, m)
+		err := booking{b, b.Targets[m.Rule]}.mail(ctx, m)
 		if errors.Is(err, terminal.ErrQuit) {
 			b.Term.Printf("     The open invoices come up again next time.\n")
 			return nil
@@ -76,7 +87,7 @@ func (b *Booker) Run(ctx context.Context, mails []mailbox.Mail) error {
 	return nil
 }
 
-func (b *Booker) mail(ctx context.Context, m mailbox.Mail) error {
+func (b booking) mail(ctx context.Context, m mailbox.Mail) error {
 	chosen, err := b.choose(ctx, m.Invoices)
 	if err != nil {
 		return err
@@ -96,7 +107,7 @@ func (b *Booker) mail(ctx context.Context, m mailbox.Mail) error {
 }
 
 // choose asks which attachments are invoices, before any of them is scanned.
-func (b *Booker) choose(ctx context.Context, files []mailbox.Attachment) ([]bool, error) {
+func (b booking) choose(ctx context.Context, files []mailbox.Attachment) ([]bool, error) {
 	chosen := make([]bool, len(files))
 	if len(files) == 1 {
 		return []bool{true}, nil
@@ -139,7 +150,7 @@ func numbers(s string, n int) ([]bool, bool) {
 	return picked, len(fields) > 0
 }
 
-func (b *Booker) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachment) error {
+func (b booking) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachment) error {
 	key := a.Key()
 	if s := b.Done.Stage(key); s == state.Done || s == state.Skipped {
 		return nil // the same file was in an earlier mail of this run
@@ -193,7 +204,7 @@ func (b *Booker) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachme
 }
 
 // read scans the invoice. Doubts have to be settled by editing.
-func (b *Booker) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) (e slatewipe.Expense, doubts []string, err error) {
+func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) (e slatewipe.Expense, doubts []string, err error) {
 	b.Term.Printf("     Reading …\n")
 	d, err := b.API.Scan(ctx, file)
 	apiErr, isAPIErr := errors.AsType[*slatewipe.Error](err)
@@ -250,7 +261,7 @@ func validDate(s string) bool {
 	return err == nil
 }
 
-func (b *Booker) show(e slatewipe.Expense, doubts []string) {
+func (b booking) show(e slatewipe.Expense, doubts []string) {
 	amount, date := "no amount", "no date"
 	if e.Amount > 0 {
 		amount = money.Format(e.Amount, e.Currency)
@@ -279,7 +290,7 @@ func (b *Booker) show(e slatewipe.Expense, doubts []string) {
 }
 
 // edit asks for each field; Enter keeps the value shown.
-func (b *Booker) edit(ctx context.Context, e slatewipe.Expense) (slatewipe.Expense, error) {
+func (b booking) edit(ctx context.Context, e slatewipe.Expense) (slatewipe.Expense, error) {
 	amount := ""
 	if e.Amount > 0 {
 		amount = strings.TrimSuffix(money.Format(e.Amount, e.Currency), " "+e.Currency)
@@ -312,7 +323,7 @@ func (b *Booker) edit(ctx context.Context, e slatewipe.Expense) (slatewipe.Expen
 	return e, err
 }
 
-func (b *Booker) book(ctx context.Context, e slatewipe.Expense, file slatewipe.File) error {
+func (b booking) book(ctx context.Context, e slatewipe.Expense, file slatewipe.File) error {
 	e.PaidBy = []slatewipe.Payer{{MemberID: b.PaidBy, Amount: e.Amount}}
 	e.Split = slatewipe.Split{Mode: "equal"}
 	for _, m := range b.Group.Members {
@@ -333,7 +344,7 @@ func (b *Booker) book(ctx context.Context, e slatewipe.Expense, file slatewipe.F
 	return b.attach(ctx, e.ID, file)
 }
 
-func (b *Booker) attach(ctx context.Context, id string, file slatewipe.File) error {
+func (b booking) attach(ctx context.Context, id string, file slatewipe.File) error {
 	err := b.API.AttachReceipt(ctx, b.Group.ID, id, file)
 	if apiErr, ok := errors.AsType[*slatewipe.Error](err); ok {
 		switch apiErr.Status {
@@ -350,7 +361,7 @@ func (b *Booker) attach(ctx context.Context, id string, file slatewipe.File) err
 	return b.Done.Set(file.Key, state.Done)
 }
 
-func (b *Booker) deleted(key string) error {
+func (b booking) deleted(key string) error {
 	b.Term.Printf("     This was booked before and deleted in Slatewipe. Not booked again.\n")
 	return b.Done.Set(key, state.Done)
 }

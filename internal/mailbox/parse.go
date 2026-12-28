@@ -31,6 +31,7 @@ type Mail struct {
 	Date          time.Time
 	Invoices      []Attachment
 	Skipped       []Skipped
+	Rule          int // index of the filter that selected it
 }
 
 // Attachment is a file that Slatewipe can read.

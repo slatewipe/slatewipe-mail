@@ -73,7 +73,7 @@ func TestFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var subjects []string
-	for m, err := range f.Mails(now.AddDate(0, 0, -90), Filter{}) {
+	for m, err := range f.Mails(now.AddDate(0, 0, -90), []Filter{{}}) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestCanceled(t *testing.T) {
 	}
 	cancel()
 	time.Sleep(50 * time.Millisecond)
-	for _, err := range f.Mails(time.Now().AddDate(0, 0, -1), Filter{}) {
+	for _, err := range f.Mails(time.Now().AddDate(0, 0, -1), []Filter{{}}) {
 		if err == nil {
 			t.Error("reading went on after the interruption")
 		}

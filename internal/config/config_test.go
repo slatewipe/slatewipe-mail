@@ -9,14 +9,19 @@ import (
 )
 
 func TestLoad(t *testing.T) {
-	const valid = "[mail]\nserver = \"imap.example.com:993\"\nuser = \"anna@example.com\"\nfrom = [\"example.com\"]\n"
+	const valid = "[mail]\nserver = \"imap.example.com:993\"\nuser = \"anna@example.com\"\n"
+	const rule = "[[rules]]\nfrom = [\"example.com\"]\ngroup = \"g\"\n"
 	tests := map[string]struct{ file, wantErr string }{
-		"valid":            {valid, ""},
-		"no port":          {strings.Replace(valid, ":993", "", 1), "must look like"},
-		"no user":          {strings.Replace(valid, "anna@example.com", "", 1), "mail.user is missing"},
-		"unknown setting":  {valid + "pasword_command = \"x\"\n", "unknown setting"},
-		"inbox, no filter": {strings.Replace(valid, "from", "#", 1), "choose senders"},
-		"empty text":       {valid + "subject = [\" \"]\n", "empty texts"},
+		"valid":            {valid + rule, ""},
+		"no port":          {strings.Replace(valid, ":993", "", 1) + rule, "must look like"},
+		"no user":          {strings.Replace(valid, "anna@example.com", "", 1) + rule, "mail.user is missing"},
+		"unknown setting":  {valid + "pasword_command = \"x\"\n" + rule, "unknown setting"},
+		"no rules":         {valid, "no rules"},
+		"no group":         {valid + strings.Replace(rule, "group", "#", 1), "rule 1: the group is missing"},
+		"empty text":       {valid + rule + "subject = [\" \"]\n", "empty texts"},
+		"inbox, all mails": {valid + rule + strings.Replace(rule, "from", "#", 1), "rule 2: your inbox also has private mails"},
+		"all mails last":   {valid + "folder = \"Bills\"\n" + rule + strings.Replace(rule, "from", "#", 1), ""},
+		"all mails first":  {valid + "folder = \"Bills\"\n" + strings.Replace(rule, "from", "#", 1) + rule, "must be the last"},
 		"not TOML":         {"[mail", "read settings"},
 	}
 	for name, tt := range tests {
@@ -35,7 +40,7 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.Mail.Folder != "INBOX" {
+			if !strings.Contains(tt.file, "folder") && c.Mail.Folder != "INBOX" {
 				t.Errorf("folder = %q, want the default", c.Mail.Folder)
 			}
 		})
@@ -78,9 +83,11 @@ func TestSaveAndLoad(t *testing.T) {
 		t.Fatalf("missing file: %+v, %v, %v", c, exists, err)
 	}
 	c.Mail.Server, c.Mail.User = "imap.example.com:993", "anna@example.com"
-	c.Mail.From, c.Mail.Subject = []string{"example.com"}, []string{`"Rechnung"`, "bill"}
+	c.Rules = []Rule{
+		{From: []string{"example.com"}, Subject: []string{`"Rechnung"`, "bill"}, Group: "g", PaidBy: "m"},
+		{From: []string{"hotel.example"}, Group: "h"},
+	}
 	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
-	c.Slatewipe.Group, c.Slatewipe.PaidBy = "g", "m"
 	if err = Save(path, c); err != nil {
 		t.Fatal(err)
 	}

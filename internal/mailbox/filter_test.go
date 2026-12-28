@@ -65,13 +65,18 @@ func TestFilterOnServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for m, err := range f.Mails(time.Now().AddDate(0, 0, -90), Filter{From: []string{"a.example"}, Subject: []string{"rechnung für"}}) {
+	for m, err := range f.Mails(time.Now().AddDate(0, 0, -90), []Filter{
+		{From: []string{"a.example"}, Subject: []string{"rechnung für"}},
+		{From: []string{"b.example"}},
+		{From: []string{"clara@b.example"}}, // never reached
+	}) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, m.From+": "+m.Subject)
+		got = append(got, fmt.Sprint(m.Rule, " ", m.From, ": ", m.Subject))
 	}
-	if !slices.Equal(got, []string{"Shop: Rechnung für Mai"}) {
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"0 Shop: Rechnung für Mai", "1 Ben: Rechnung", "1 Clara: Hello"}) {
 		t.Errorf("got %q", got)
 	}
 }

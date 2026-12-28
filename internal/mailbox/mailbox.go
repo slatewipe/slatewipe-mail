@@ -109,11 +109,11 @@ func (f *Folder) search(since time.Time) ([]uint32, error) {
 	return uids, nil
 }
 
-// Mails returns the fitting mails received since then, oldest first and one at
-// a time.
+// Mails returns the mails received since then that fit one of the filters,
+// oldest first and one at a time. Mail.Rule is the first filter that fits.
 // A mail that cannot be read is an error, but does not end the sequence;
 // a lost connection does.
-func (f *Folder) Mails(since time.Time, filter Filter) iter.Seq2[Mail, error] {
+func (f *Folder) Mails(since time.Time, filters []Filter) iter.Seq2[Mail, error] {
 	return func(yield func(Mail, error) bool) {
 		uids, err := f.search(since)
 		if err != nil {
@@ -126,10 +126,12 @@ func (f *Folder) Mails(since time.Time, filter Filter) iter.Seq2[Mail, error] {
 			return
 		}
 		for _, h := range heads {
-			if !filter.Match(h.address, h.subject) {
+			rule := slices.IndexFunc(filters, func(f Filter) bool { return f.Match(h.address, h.subject) })
+			if rule < 0 {
 				continue
 			}
 			m, err := f.fetch(h.uid)
+			m.Rule = rule
 			if !yield(m, err) || f.c.State() == imap.LogoutState {
 				return
 			}

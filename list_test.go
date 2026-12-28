@@ -21,14 +21,14 @@ func TestList(t *testing.T) {
 	}
 	var out strings.Builder
 	err := list(&out, mails)
-	want := `2026-12-20  Stadtwerke · "Your invoice"
+	want := `2026-12-20  Stadtwerke · "Your invoice" (rule 1)
             a[1A.pdf, 1 KB
-no date     Ben · "Fwd"
+no date     Ben · "Fwd" (rule 1)
             a[1A.pdf, 1 KB (same file as above, counts once)
 !  load mail 7: broken
-no date     Shop · "Hi"
+no date     Shop · "Hi" (rule 1)
             x.pdf: not a readable PDF
-no date     Shop · "News"
+no date     Shop · "News" (rule 1)
             no invoice attached
 
 1 invoice, up to 1 scan to read.

@@ -23,7 +23,7 @@ func list(out io.Writer, mails iter.Seq2[mailbox.Mail, error]) error {
 		if !m.Date.IsZero() {
 			date = m.Date.Format("2006-01-02")
 		}
-		fmt.Fprintf(out, "%s  %s · %q\n", date, text.Clean(m.From), text.Clean(m.Subject))
+		fmt.Fprintf(out, "%s  %s · %q (rule %d)\n", date, text.Clean(m.From), text.Clean(m.Subject), m.Rule+1)
 		for _, a := range m.Invoices {
 			note := ""
 			if seen[a.Key()] {

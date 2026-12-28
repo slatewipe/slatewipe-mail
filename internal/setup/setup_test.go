@@ -75,10 +75,11 @@ func TestRun(t *testing.T) {
 	empty := config.Config{Mail: config.Mail{Folder: "Slatewipe"}, Slatewipe: config.Slatewipe{URL: "https://slatewipe.app"}}
 	full := config.Config{
 		Mail:      config.Mail{Server: "imap.gmail.com:993", User: "anna@gmail.com", Folder: "INBOX.Slatewipe", PasswordCommand: "echo right"},
-		Slatewipe: config.Slatewipe{URL: "https://slatewipe.app", KeyCommand: "echo slw_right", Group: "g2", PaidBy: "a"},
+		Slatewipe: config.Slatewipe{URL: "https://slatewipe.app", KeyCommand: "echo slw_right"},
+		Rules:     []config.Rule{{Group: "g2", PaidBy: "a"}},
 	}
 	ben := full
-	ben.Slatewipe.PaidBy = "b"
+	ben.Rules = []config.Rule{{Group: "g2", PaidBy: "b"}}
 	ok := fakeAPI{groups: groups, allowed: true}
 	tests := map[string]struct {
 		api     fakeAPI
@@ -87,19 +88,19 @@ func TestRun(t *testing.T) {
 		want    config.Config // empty: error
 		output  string
 	}{
-		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\n\n\necho slw_right\n2\n\n", full, "app password"},
-		"again, only Enter":   {ok, full, "\n\n\n\n\n\n\n\n\n", full, "[echo right]"},
-		"someone else pays":   {ok, full, "\n\n\n\n\n\n\n\n1\n", ben, "1) Ben"},
-		"wrong password":      {ok, full, "\n\necho wrong\n\n\necho right\n\n\n\n\n\n\n", full, "wrong password"},
-		"command fails":       {ok, full, "\n\nfalse\n\n\necho right\n\n\n\n\n\n\n", full, "run mail.password_command"},
-		"wrong key":           {ok, full, "\n\n\n\n\n\necho no\necho slw_right\n\n\n", full, "wrong key"},
-		"wrong folder":        {ok, full, "\n\n\nNope\nSlatewipe\n\n\n\n\n\n", full, "no folder"},
-		"wrong group":         {ok, full, "\n\n\n\n\n\n\n3\nx\n0\n2\n\n", full, "from 1 to 2"},
-		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\n\n\necho slw_right\n2\n\n", full, "only allow signing in"},
-		"server without port": {ok, full, "\nimap.gmail.com\n\n\n\n\n\n\n\n", full, ""},
-		"no consent yet":      {fakeAPI{groups: groups}, full, "\n\n\n\n\n\n\n\n\n", full, "allow the AI provider"},
-		"no right to scan":    {fakeAPI{groups: groups, scanErr: &slatewipe.Error{Status: 403}}, full, "\n\n\n\n\n\n\n", config.Config{}, "may not scan"},
-		"no group":            {fakeAPI{allowed: true}, full, "\n\n\n\n\n\n\n", config.Config{}, ""},
+		"first time":          {ok, empty, "anna@gmail.com\n\necho right\n\necho slw_right\n\n\n2\n\n\n", full, "app password"},
+		"again, only Enter":   {ok, full, "\n\n\n\n\n\n", full, "[echo right]"},
+		"someone else pays":   {ok, full, "\n\n\n\n\nc\n\n\n\n1\n\n", ben, "1) Ben"},
+		"wrong password":      {ok, full, "\n\necho wrong\n\n\necho right\n\n\n\n", full, "wrong password"},
+		"command fails":       {ok, full, "\n\nfalse\n\n\necho right\n\n\n\n", full, "run mail.password_command"},
+		"wrong key":           {ok, full, "\n\n\n\necho no\necho slw_right\n\n", full, "wrong key"},
+		"wrong folder":        {ok, full, "\n\n\nNope\nSlatewipe\n\n\n", full, "no folder"},
+		"wrong group":         {ok, full, "\n\n\n\n\nc\n\n\n3\nx\n0\n2\n\n\n", full, "from 1 to 2"},
+		"Microsoft":           {ok, empty, "anna@outlook.com\nanna@gmail.com\n\necho right\n\necho slw_right\n\n\n2\n\n\n", full, "only allow signing in"},
+		"server without port": {ok, full, "\nimap.gmail.com\n\n\n\n\n", full, ""},
+		"no consent yet":      {fakeAPI{groups: groups}, full, "\n\n\n\n\n\n", full, "allow the AI provider"},
+		"no right to scan":    {fakeAPI{groups: groups, scanErr: &slatewipe.Error{Status: 403}}, full, "\n\n\n\n\n", config.Config{}, "may not scan"},
+		"no group":            {fakeAPI{allowed: true}, full, "\n\n\n\n\n", config.Config{}, ""},
 		"quit":                {ok, full, "\n\n", config.Config{}, ""},
 	}
 	for name, tt := range tests {
@@ -183,32 +184,72 @@ func TestQuote(t *testing.T) {
 	}
 }
 
-func TestFilter(t *testing.T) {
-	inbox := config.Mail{Folder: "INBOX"}
-	set := config.Mail{Folder: "INBOX", From: []string{"old.example"}, Subject: []string{"bill", "Rechnung"}}
+func TestSelection(t *testing.T) {
+	none := config.Rule{}
+	set := config.Rule{From: []string{"old.example"}, Subject: []string{"bill", "Rechnung"}}
 	tests := map[string]struct {
-		start         config.Mail
+		start         config.Rule
 		answers       string
 		from, subject []string
 		output        string
 	}{
-		"numbers and domains":   {inbox, "2, 1 other.example 2\n\n", []string{"shop@example.com", "bill@power.example", "other.example"}, nil, "1) bill@power.example (3)"},
+		"numbers and domains":   {none, "2, 1 other.example 2\n\n", []string{"shop@example.com", "bill@power.example", "other.example"}, nil, "1) bill@power.example (3)"},
 		"keep":                  {set, "\n\n", set.From, set.Subject, "[bill, Rechnung]"},
 		"remove one":            {set, "all\n\n", nil, set.Subject, ""},
-		"only the subject":      {inbox, "all\n invoice , your bill,\n", nil, []string{"invoice", "your bill"}, ""},
-		"inbox needs one":       {inbox, "\n\n1\n\n", []string{"bill@power.example"}, nil, "private mails"},
-		"own folder needs none": {config.Mail{Folder: "Bills"}, "\n\n", nil, nil, ""},
-		"wrong answers":         {inbox, "3\n0\nshop\n,\n1\n\n", []string{"bill@power.example"}, nil, "not a number"},
+		"only the subject":      {none, "all\n invoice , your bill,\n", nil, []string{"invoice", "your bill"}, ""},
+		"inbox needs one":       {none, "\n\n1\n\n", []string{"bill@power.example"}, nil, "private mails"},
+		"own folder needs none": {none, "\n\n", nil, nil, ""},
+		"wrong answers":         {none, "3\n0\nshop\n,\n1\n\n", []string{"bill@power.example"}, nil, "not a number"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			s, out := newSetup(fakeAPI{}, tt.answers)
-			m := tt.start
-			if err := s.filter(t.Context(), fakeBox{}, &m); err != nil {
+			r := tt.start
+			folder := "INBOX"
+			if name == "own folder needs none" {
+				folder = "Bills"
+			}
+			senders, _ := fakeBox{}.Senders("", time.Time{})
+			if err := s.selection(t.Context(), &r, folder, senders); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(m.From, tt.from) || !slices.Equal(m.Subject, tt.subject) || !strings.Contains(out.String(), tt.output) {
-				t.Errorf("from %q, subject %q\n%s", m.From, m.Subject, out)
+			if !slices.Equal(r.From, tt.from) || !slices.Equal(r.Subject, tt.subject) || !strings.Contains(out.String(), tt.output) {
+				t.Errorf("from %q, subject %q\n%s", r.From, r.Subject, out)
+			}
+		})
+	}
+}
+
+func TestRules(t *testing.T) {
+	power := config.Rule{From: []string{"power.example"}, Group: "g2", PaidBy: "a"}
+	hotel := config.Rule{From: []string{"hotel.example"}, Group: "g1", PaidBy: "w"}
+	rest := config.Rule{Group: "g1", PaidBy: "w"}
+	gone := config.Rule{From: []string{"x.example"}, Group: "old", PaidBy: "a"}
+	left := config.Rule{From: []string{"power.example"}, Group: "g2", PaidBy: "x"}
+	tests := map[string]struct {
+		start   []config.Rule
+		answers string
+		want    []config.Rule
+		output  string
+	}{
+		"first and second":     {nil, "power.example\n\n2\n\na\nhotel.example\n\n1\n\n\n", []config.Rule{power, hotel}, "→ Weekend, paid by Anna"},
+		"keep":                 {[]config.Rule{power, hotel}, "\n", []config.Rule{power, hotel}, "1) from power.example\n"},
+		"remove":               {[]config.Rule{power, hotel}, "r\n3\n1\n\n", []config.Rule{hotel}, "from 1 to 2"},
+		"change":               {[]config.Rule{power, power}, "c\n2\nhotel.example\n\n1\n\n\n", []config.Rule{power, hotel}, ""},
+		"remove the last":      {[]config.Rule{power}, "r\nhotel.example\n\n1\n\n\n", []config.Rule{hotel}, ""},
+		"all mails to the end": {[]config.Rule{rest}, "a\npower.example\n\n2\n\n\n", []config.Rule{power, rest}, "all other mails"},
+		"group is gone":        {[]config.Rule{power, gone}, "\nr\n2\n\n", []config.Rule{power}, "no longer in this group"},
+		"payer has left":       {[]config.Rule{left}, "\nc\n\n\n\n\n\n", []config.Rule{power}, "has left"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, out := newSetup(fakeAPI{}, tt.answers)
+			c := config.Config{Mail: config.Mail{Folder: "Bills"}, Rules: tt.start}
+			if err := s.rules(t.Context(), &c, nil, groups); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if !reflect.DeepEqual(c.Rules, tt.want) || !strings.Contains(out.String(), tt.output) {
+				t.Errorf("got %+v\n%s", c.Rules, out)
 			}
 		})
 	}

@@ -4,6 +4,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,13 +31,37 @@ const (
 type Config struct {
 	Mail      Mail      `toml:"mail"`
 	Slatewipe Slatewipe `toml:"slatewipe"`
+	Rules     []Rule    `toml:"rules"`
 }
+
+// Rule selects mails and says where their invoices go. The first rule that
+// fits a mail counts. See mailbox.Filter for From and Subject.
+type Rule struct {
+	From    []string `toml:"from,omitempty"`
+	Subject []string `toml:"subject,omitempty"`
+	Group   string   `toml:"group"`   // ID, so that renaming the group changes nothing
+	PaidBy  string   `toml:"paid_by"` // member ID; empty: the owner of the key
+}
+
+func (r Rule) String() string {
+	var parts []string
+	if len(r.From) > 0 {
+		parts = append(parts, "from "+strings.Join(r.From, " or "))
+	}
+	if len(r.Subject) > 0 {
+		parts = append(parts, "subject with "+strings.Join(r.Subject, " or "))
+	}
+	if r.all() {
+		return "all other mails"
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (r Rule) all() bool { return len(r.From)+len(r.Subject) == 0 }
 
 type Slatewipe struct {
 	URL        string `toml:"url"`
 	KeyCommand string `toml:"key_command,omitempty"`
-	Group      string `toml:"group"`   // ID, so that renaming the group changes nothing
-	PaidBy     string `toml:"paid_by"` // member ID; empty: the owner of the key
 }
 
 // APIKey comes from the environment or from the output of key_command.
@@ -45,13 +70,9 @@ func (s Slatewipe) APIKey(ctx context.Context) (string, error) {
 }
 
 type Mail struct {
-	Server string `toml:"server"` // host:port, TLS from the start (993)
-	User   string `toml:"user"`
-	Folder string `toml:"folder"`
-	// Which mails count, see mailbox.Filter.
-	From    []string `toml:"from,omitempty"`
-	Subject []string `toml:"subject,omitempty"`
-
+	Server          string `toml:"server"` // host:port, TLS from the start (993)
+	User            string `toml:"user"`
+	Folder          string `toml:"folder"`
 	PasswordCommand string `toml:"password_command,omitempty"`
 }
 
@@ -85,8 +106,8 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("%s: unknown setting %q", path, unknown[0])
 	}
 	c.fillDefaults()
-	if err := c.Mail.check(); err != nil {
-		return Config{}, fmt.Errorf("%s: %w", path, err)
+	if err := cmp.Or(c.Mail.check(), c.CheckRules()); err != nil {
+		return Config{}, fmt.Errorf("%s: %w (or run: slatewipe-mail init)", path, err)
 	}
 	return c, nil
 }
@@ -132,19 +153,41 @@ func (m Mail) check() error {
 	if m.User == "" {
 		return errors.New("mail.user is missing")
 	}
-	return m.CheckFilter()
+	return nil
 }
 
-// CheckFilter protects the inbox: without a filter, every private attachment
+// CheckRules protects the inbox: without a selection, every private attachment
 // there would go to the AI.
-func (m Mail) CheckFilter() error {
-	if slices.ContainsFunc(slices.Concat(m.From, m.Subject), func(s string) bool { return strings.TrimSpace(s) == "" }) {
-		return errors.New("mail.from and mail.subject must not contain empty texts")
+func (c Config) CheckRules() error {
+	if len(c.Rules) == 0 {
+		return errors.New("there are no rules that say which mails go to which group")
 	}
-	if strings.EqualFold(m.Folder, "INBOX") && len(m.From)+len(m.Subject) == 0 {
-		return errors.New("choose senders (mail.from) or words in the subject (mail.subject), or use a folder that only has invoices")
+	for i, r := range c.Rules {
+		switch {
+		case slices.ContainsFunc(slices.Concat(r.From, r.Subject), func(s string) bool { return strings.TrimSpace(s) == "" }):
+			return fmt.Errorf("rule %d: from and subject must not contain empty texts", i+1)
+		case r.all() && strings.EqualFold(c.Mail.Folder, "INBOX"):
+			return fmt.Errorf("rule %d: your inbox also has private mails, choose senders or words in the subject", i+1)
+		case r.all() && i < len(c.Rules)-1:
+			return fmt.Errorf("rule %d takes all mails, so it must be the last one", i+1)
+		case r.Group == "":
+			return fmt.Errorf("rule %d: the group is missing", i+1)
+		}
 	}
 	return nil
+}
+
+// SortRules moves rules for all mails to the end.
+func (c *Config) SortRules() {
+	slices.SortStableFunc(c.Rules, func(a, b Rule) int {
+		if a.all() == b.all() {
+			return 0
+		}
+		if a.all() {
+			return 1
+		}
+		return -1
+	})
 }
 
 // Password comes from the environment or from the output of password_command.

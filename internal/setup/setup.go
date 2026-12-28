@@ -4,11 +4,8 @@ package setup
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +16,7 @@ import (
 	"github.com/joern1811/slatewipe-mail/internal/text"
 )
 
-const (
-	days       = 90 // like the default of --days
-	maxSenders = 20
-)
+const days = 90 // like the default of --days
 
 // Mailbox is what the setup needs from a signed-in mailbox.
 type Mailbox interface {
@@ -54,26 +48,31 @@ The attachments of these mails go to Slatewipe and to the AI provider you use th
 Nothing is booked before you agree.
 Everyone in the group can open the invoices you book. Ctrl-C ends the setup.
 `)
-	if err := s.mail(ctx, &c.Mail); err != nil {
+	senders, err := s.mail(ctx, &c.Mail)
+	if err != nil {
 		return c, err
 	}
-	return c, s.slatewipe(ctx, &c.Slatewipe)
+	groups, err := s.slatewipe(ctx, &c.Slatewipe)
+	if err != nil {
+		return c, err
+	}
+	return c, s.rules(ctx, &c, senders, groups)
 }
 
-func (s *Setup) mail(ctx context.Context, m *config.Mail) error {
-	s.Term.Printf("\n1/2  Your mailbox\n")
+func (s *Setup) mail(ctx context.Context, m *config.Mail) ([]mailbox.Sender, error) {
+	s.Term.Printf("\n1/3  Your mailbox\n")
 	for failed := false; ; failed = true {
 		if err := s.address(ctx, m); err != nil {
-			return err
+			return nil, err
 		}
 		var err error
 		m.PasswordCommand, err = s.secret(ctx, config.PasswordEnv, m.User, m.PasswordCommand, failed)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		box, err := s.signIn(ctx, *m)
 		if ctx.Err() != nil {
-			return terminal.ErrQuit
+			return nil, terminal.ErrQuit
 		}
 		if err != nil {
 			s.problem(err)
@@ -82,9 +81,10 @@ func (s *Setup) mail(ctx context.Context, m *config.Mail) error {
 		defer box.Close()
 		s.Term.Printf("     Signed in.\n")
 		if err := s.folder(ctx, box, m); err != nil {
-			return err
+			return nil, err
 		}
-		return s.filter(ctx, box, m)
+		s.Term.Printf("     Looking for senders of attachments in the last %d days …\n", days)
+		return box.Senders(m.Folder, time.Now().AddDate(0, 0, -days))
 	}
 }
 
@@ -144,85 +144,9 @@ func (s *Setup) folder(ctx context.Context, box Mailbox, m *config.Mail) error {
 	return err
 }
 
-// filter asks which mails count. It shows who sent attachments lately, so that
-// most people only type numbers.
-func (s *Setup) filter(ctx context.Context, box Mailbox, m *config.Mail) error {
-	s.Term.Printf("     Looking for senders of attachments in the last %d days …\n", days)
-	senders, err := box.Senders(m.Folder, time.Now().AddDate(0, 0, -days))
-	if err != nil {
-		return err
-	}
-	senders = senders[:min(len(senders), maxSenders)]
-	for i, x := range senders {
-		s.Term.Printf("     %2d) %s (%d)\n", i+1, text.Clean(x.Address), x.Mails)
-	}
+func (s *Setup) slatewipe(ctx context.Context, c *config.Slatewipe) ([]slatewipe.Group, error) {
 	s.Term.Printf(`
-     Whose mails may contain invoices? Type numbers, addresses or domains,
-     like "1 3 example.com", or "all".
-`)
-	for {
-		_, err = s.Term.Field(ctx, "Senders", preset(m.From, " ", "all"), func(v string) (err error) {
-			m.From, err = parseSenders(v, senders)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		_, err = s.Term.Field(ctx, `Words in the subject, like "invoice, bill", or "any"`, preset(m.Subject, ", ", "any"), func(v string) error {
-			m.Subject = nil
-			if v == "any" {
-				return nil
-			}
-			for w := range strings.SplitSeq(v, ",") {
-				if w = strings.TrimSpace(w); w != "" {
-					m.Subject = append(m.Subject, w)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		if m.CheckFilter() == nil {
-			return nil
-		}
-		s.Term.Printf("     ! Your inbox also has private mails. Choose senders or words in the subject.\n")
-	}
-}
-
-func preset(values []string, separator, none string) string {
-	if len(values) == 0 {
-		return none
-	}
-	return strings.Join(values, separator)
-}
-
-func parseSenders(s string, senders []mailbox.Sender) ([]string, error) {
-	if s == "all" {
-		return nil, nil
-	}
-	var from []string
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == ',' }) {
-		n, err := strconv.Atoi(f)
-		switch {
-		case err == nil && n >= 1 && n <= len(senders):
-			f = senders[n-1].Address
-		case err == nil || !strings.Contains(f, "."):
-			return nil, fmt.Errorf("%q is not a number from the list, an address or a domain", f)
-		}
-		if !slices.Contains(from, f) {
-			from = append(from, f)
-		}
-	}
-	if len(from) == 0 {
-		return nil, errors.New("choose at least one sender or type all")
-	}
-	return from, nil
-}
-
-func (s *Setup) slatewipe(ctx context.Context, c *config.Slatewipe) error {
-	s.Term.Printf(`
-2/2  Slatewipe
+2/3  Slatewipe
      In Slatewipe on the web, create an API key under Account. It needs the rights
      “Read and write” and “Scan receipts”.
 `)
@@ -230,17 +154,20 @@ func (s *Setup) slatewipe(ctx context.Context, c *config.Slatewipe) error {
 		var err error
 		c.KeyCommand, err = s.secret(ctx, config.KeyEnv, "api-key", c.KeyCommand, failed)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		groups, err := s.connect(ctx, *c)
 		if ctx.Err() != nil {
-			return terminal.ErrQuit
+			return nil, terminal.ErrQuit
 		}
 		if err != nil {
 			s.problem(err)
 			continue
 		}
-		return s.group(ctx, groups, c)
+		if len(groups) == 0 {
+			return nil, errors.New("you have no group yet, create one in Slatewipe and run this again")
+		}
+		return groups, nil
 	}
 }
 
@@ -270,39 +197,6 @@ func (s *Setup) connect(ctx context.Context, c config.Slatewipe) ([]slatewipe.Gr
 		s.Term.Printf("     ! Before the first booking, allow the AI provider to read your receipts:\n       in Slatewipe under Account, “AI for receipts”.\n")
 	}
 	return groups, nil
-}
-
-func (s *Setup) group(ctx context.Context, groups []slatewipe.Group, c *config.Slatewipe) error {
-	if len(groups) == 0 {
-		return errors.New("you have no group yet, create one in Slatewipe and run this again")
-	}
-	names := make([]string, len(groups))
-	for i, g := range groups {
-		names[i] = text.Clean(g.Name) + " (" + text.Clean(g.Currency) + ")"
-	}
-	s.Term.Printf("\n     Which group gets the invoices?\n")
-	current := slices.IndexFunc(groups, func(g slatewipe.Group) bool { return g.ID == c.Group })
-	i, err := s.Term.Choose(ctx, "Group", names, current)
-	if err != nil {
-		return err
-	}
-	c.Group = groups[i].ID
-
-	members := slices.DeleteFunc(slices.Clone(groups[i].Members), func(m slatewipe.Member) bool { return m.Left })
-	names = make([]string, len(members))
-	for i, m := range members {
-		names[i] = text.Clean(m.Name)
-	}
-	current = slices.IndexFunc(members, func(m slatewipe.Member) bool { return m.ID == c.PaidBy })
-	if current < 0 {
-		current = slices.IndexFunc(members, func(m slatewipe.Member) bool { return m.IsMe })
-	}
-	s.Term.Printf("\n     Who pays the invoices? They are split equally between all members.\n")
-	if i, err = s.Term.Choose(ctx, "Paid by", names, current); err != nil {
-		return err
-	}
-	c.PaidBy = members[i].ID
-	return nil
 }
 
 func (s *Setup) problem(err error) {

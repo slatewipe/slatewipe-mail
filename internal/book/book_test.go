@@ -19,6 +19,7 @@ import (
 
 // fake is a Slatewipe server that remembers what was booked.
 type fake struct {
+	groups                       []string // of the created expenses
 	draft                        slatewipe.Draft
 	scanErr, createErr, attachTo error
 	scans                        int
@@ -36,11 +37,12 @@ func (f *fake) FindExpense(_ context.Context, _, id string) (exists, hasReceipt 
 	return ok, has, nil
 }
 
-func (f *fake) CreateExpense(_ context.Context, _ string, e slatewipe.Expense) error {
+func (f *fake) CreateExpense(_ context.Context, groupID string, e slatewipe.Expense) error {
 	if f.createErr != nil {
 		return f.createErr
 	}
 	f.created = append(f.created, e)
+	f.groups = append(f.groups, groupID)
 	f.receipts[e.ID] = false
 	return nil
 }
@@ -56,6 +58,7 @@ var (
 	group = slatewipe.Group{ID: "g", Name: "Flat share", Currency: "EUR", Members: []slatewipe.Member{
 		{ID: "a", Name: "Anna", IsMe: true}, {ID: "b", Name: "Ben"}, {ID: "x", Name: "Old", Left: true},
 	}}
+	trip    = slatewipe.Group{ID: "t", Name: "Trip", Currency: "EUR", Members: []slatewipe.Member{{ID: "c", Name: "Clara"}}}
 	good    = slatewipe.Draft{Merchant: "Stadtwerke Köln", Category: "housing", Date: "2026-12-20", Currency: "EUR", Total: 8460}
 	invoice = mailbox.Attachment{Name: "invoice.pdf", Type: "application/pdf", Data: []byte("%PDF-1")}
 	terms   = mailbox.Attachment{Name: "terms.pdf", Type: "application/pdf", Data: []byte("%PDF-2")}
@@ -71,7 +74,7 @@ func booker(t *testing.T, api *fake, answers string) (*Booker, *strings.Builder)
 		api.receipts = map[string]bool{}
 	}
 	var out strings.Builder
-	return &Booker{API: api, Done: done, Group: group, PaidBy: "a", Term: terminal.New(strings.NewReader(answers), &out)}, &out
+	return &Booker{API: api, Done: done, Targets: []Target{{group, "a"}, {trip, "c"}}, Term: terminal.New(strings.NewReader(answers), &out)}, &out
 }
 
 func mail(files ...mailbox.Attachment) []mailbox.Mail {
@@ -216,7 +219,7 @@ func TestInterrupted(t *testing.T) { // Ctrl-C while waiting for an answer
 
 func TestCheck(t *testing.T) {
 	for payer, want := range map[string]string{"a": "", "x": "has left", "": "not a member", "z": "not a member"} {
-		err := (&Booker{Group: group, PaidBy: payer}).Check()
+		err := Target{group, payer}.Check()
 		if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("payer %q: got %v, want %q", payer, err, want)
 		}
@@ -230,5 +233,21 @@ func TestExpenseID(t *testing.T) {
 	}
 	if id != expenseID("g", "k") || id == expenseID("h", "k") || id == expenseID("g", "l") {
 		t.Error("the ID must depend on group and file only")
+	}
+}
+
+func TestTargets(t *testing.T) {
+	api := &fake{draft: good}
+	b, out := booker(t, api, "b\nb\n")
+	mails := append(mail(invoice), mail(terms)...)
+	mails[1].Rule = 1
+	if err := b.Run(t.Context(), mails); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(api.groups) != "[g t]" || api.created[1].PaidBy[0].MemberID != "c" || len(api.created[1].Split.Entries) != 1 {
+		t.Errorf("groups %v, expenses %+v", api.groups, api.created)
+	}
+	if !strings.Contains(out.String(), "→ Trip: paid by Clara") {
+		t.Errorf("output:\n%s", out)
 	}
 }

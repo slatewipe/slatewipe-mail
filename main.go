@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/joern1811/slatewipe-mail/internal/book"
@@ -84,7 +83,7 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	}
 	var b *book.Booker
 	if !*dryRun { // before the mailbox, so that wrong settings show up early
-		if b, err = booker(ctx, cfg.Slatewipe); err != nil {
+		if b, err = booker(ctx, cfg); err != nil {
 			return err
 		}
 	}
@@ -101,8 +100,13 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Folder %q, last %d days%s\n", text.Clean(cfg.Mail.Folder), *days, filterText(cfg.Mail))
-	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), mailbox.Filter{From: cfg.Mail.From, Subject: cfg.Mail.Subject})
+	fmt.Fprintf(out, "Folder %q, last %d days\n", text.Clean(cfg.Mail.Folder), *days)
+	filters := make([]mailbox.Filter, len(cfg.Rules))
+	for i, r := range cfg.Rules {
+		fmt.Fprintf(out, "  Rule %d: %s\n", i+1, text.Line(r.String()))
+		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject}
+	}
+	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), filters)
 	if *dryRun {
 		return list(out, mails)
 	}
@@ -110,27 +114,13 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	return bookAll(ctx, b, mails, *limit)
 }
 
-func filterText(m config.Mail) string {
-	s := ""
-	if len(m.From) > 0 {
-		s += ", from " + strings.Join(m.From, " or ")
-	}
-	if len(m.Subject) > 0 {
-		s += ", subject with " + strings.Join(m.Subject, " or ")
-	}
-	return text.Line(s)
-}
-
 // booker checks the settings for Slatewipe and loads the group.
-func booker(ctx context.Context, cfg config.Slatewipe) (*book.Booker, error) {
-	if cfg.Group == "" {
-		return nil, errors.New("slatewipe.group is missing in the settings")
-	}
-	key, err := cfg.APIKey(ctx)
+func booker(ctx context.Context, cfg config.Config) (*book.Booker, error) {
+	key, err := cfg.Slatewipe.APIKey(ctx)
 	if err != nil {
 		return nil, err
 	}
-	api, err := slatewipe.New(cfg.URL, key)
+	api, err := slatewipe.New(cfg.Slatewipe.URL, key)
 	if err != nil {
 		return nil, err
 	}
@@ -142,17 +132,28 @@ func booker(ctx context.Context, cfg config.Slatewipe) (*book.Booker, error) {
 	if err != nil {
 		return nil, err
 	}
-	group, err := api.Group(ctx, cfg.Group)
-	if err != nil {
-		return nil, fmt.Errorf("load the group: %w", err)
-	}
-	b := &book.Booker{API: api, Done: done, Group: group, PaidBy: cfg.PaidBy}
-	for _, m := range group.Members {
-		if m.IsMe && b.PaidBy == "" {
-			b.PaidBy = m.ID
+	b := &book.Booker{API: api, Done: done}
+	groups := map[string]slatewipe.Group{}
+	for i, r := range cfg.Rules {
+		g, ok := groups[r.Group]
+		if !ok {
+			if g, err = api.Group(ctx, r.Group); err != nil {
+				return nil, fmt.Errorf("rule %d: load the group: %w", i+1, err)
+			}
+			groups[r.Group] = g
 		}
+		t := book.Target{Group: g, PaidBy: r.PaidBy}
+		for _, m := range g.Members {
+			if m.IsMe && t.PaidBy == "" {
+				t.PaidBy = m.ID
+			}
+		}
+		if err := t.Check(); err != nil {
+			return nil, fmt.Errorf("rule %d: %w", i+1, err)
+		}
+		b.Targets = append(b.Targets, t)
 	}
-	return b, b.Check()
+	return b, nil
 }
 
 // bookAll first collects the new invoices, so that the user knows how many
