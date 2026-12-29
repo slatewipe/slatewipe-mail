@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
@@ -113,4 +114,19 @@ func TestKey(t *testing.T) {
 func FuzzParse(f *testing.F) {
 	f.Add(build("x", part("application/pdf", `attachment; filename="a.pdf"`, pdf)))
 	f.Fuzz(func(_ *testing.T, s string) { _, _ = Parse(strings.NewReader(s)) }) // must not panic
+}
+
+func TestDateInLocalZone(t *testing.T) {
+	old := time.Local
+	defer func() { time.Local = old }()
+	time.Local = time.FixedZone("CET", 3600)
+	raw := strings.Replace(build("x"), "Sun, 20 Dec 2026 10:00:00 +0100", "Thu, 26 Nov 2026 22:10:00 -0800", 1)
+	m, err := Parse(strings.NewReader(raw))
+	if err != nil || m.Date.Format(time.DateOnly) != "2026-11-27" {
+		t.Errorf("got %s, %v", m.Date, err)
+	}
+	m, err = Parse(strings.NewReader(strings.Replace(raw, "Date: ", "X-Date: ", 1)))
+	if err != nil || !m.Date.IsZero() {
+		t.Errorf("without a date: %s, %v", m.Date, err)
+	}
 }

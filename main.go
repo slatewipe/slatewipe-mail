@@ -64,12 +64,13 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	flags := flag.NewFlagSet("slatewipe-mail", flag.ContinueOnError)
 	path := flags.String("config", "", configUsage)
 	flags.Usage = func() {
-		_, _ = io.WriteString(flags.Output(), "slatewipe-mail init   ask for the settings\nslatewipe-mail        book the invoices\nslatewipe-mail version\n\n")
+		_, _ = io.WriteString(flags.Output(), "slatewipe-mail init   ask for the settings\nslatewipe-mail        book the invoices, asks about each one\nslatewipe-mail --auto book what the rules allow, for cron jobs\nslatewipe-mail version\n\n")
 		flags.PrintDefaults()
 	}
 	days := flags.Int("days", 90, "read mails of the last `n` days")
 	limit := flags.Int("max", 10, "read at most `n` invoices")
 	dryRun := flags.Bool("dry-run", false, "only list the invoices, send nothing to Slatewipe")
+	auto := flags.Bool("auto", false, "ask nothing: book what rules with auto = true allow, list the rest")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -82,9 +83,8 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if *limit < 1 {
 		return errors.New("--max must be at least 1")
 	}
-	// Every booking needs an answer, so this does not run in cron jobs.
-	if !*dryRun && !isTerminal(in) {
-		return errors.New("booking asks about every invoice and needs a terminal, use --dry-run without one")
+	if !*dryRun && !*auto && !isTerminal(in) {
+		return errors.New("booking asks about every invoice and needs a terminal, use --auto or --dry-run without one")
 	}
 	if *path == "" {
 		var err error
@@ -99,12 +99,12 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var b *book.Booker
-	if !*dryRun { // before the mailbox, so that wrong settings show up early
-		if b, err = booker(ctx, cfg); err != nil {
-			return err
-		}
+	// Before the mailbox, so that wrong settings show up early.
+	b, err := booker(ctx, cfg, *dryRun)
+	if err != nil {
+		return err
 	}
+	b.Term = terminal.New(in, out)
 	password, err := cfg.Mail.Password(ctx)
 	if err != nil {
 		return err
@@ -118,30 +118,30 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Folder %q, last %d days\n", text.Clean(cfg.Mail.Folder), *days)
+	quiet := *auto && !*dryRun // a cron job sends every output as a mail
+	if !quiet {
+		fmt.Fprintf(out, "Folder %q, last %d days\n", text.Clean(cfg.Mail.Folder), *days)
+	}
 	filters := make([]mailbox.Filter, len(cfg.Rules))
 	for i, r := range cfg.Rules {
-		fmt.Fprintf(out, "  Rule %d: %s\n", i+1, text.Line(r.String()))
-		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject, Body: r.Body}
+		if !quiet {
+			fmt.Fprintf(out, "  Rule %d: %s\n", i+1, text.Line(r.String()))
+		}
+		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject, Body: r.Body, Attachment: r.Attachment, Origin: *auto && r.Auto && r.Verifies()}
 	}
 	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), filters)
-	if *dryRun {
+	switch {
+	case *auto:
+		return b.RunAuto(ctx, mails, *limit, *dryRun)
+	case *dryRun:
 		return list(out, mails)
 	}
-	b.Term = terminal.New(in, out)
 	return bookAll(ctx, b, mails, *limit)
 }
 
-// booker checks the settings for Slatewipe and loads the group.
-func booker(ctx context.Context, cfg config.Config) (*book.Booker, error) {
-	key, err := cfg.Slatewipe.APIKey(ctx)
-	if err != nil {
-		return nil, err
-	}
-	api, err := slatewipe.New(cfg.Slatewipe.URL, key)
-	if err != nil {
-		return nil, err
-	}
+// booker checks the settings for Slatewipe and loads the groups. A dry run does
+// not contact Slatewipe.
+func booker(ctx context.Context, cfg config.Config, dryRun bool) (*book.Booker, error) {
 	path, err := state.DefaultPath()
 	if err != nil {
 		return nil, err
@@ -150,7 +150,22 @@ func booker(ctx context.Context, cfg config.Config) (*book.Booker, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &book.Booker{API: api, Done: done}
+	b := &book.Booker{Done: done}
+	if dryRun {
+		for _, r := range cfg.Rules {
+			b.Targets = append(b.Targets, book.Target{Group: slatewipe.Group{ID: r.Group}, PaidBy: r.PaidBy, Auto: automatic(r), Series: r.Series()})
+		}
+		return b, nil
+	}
+	key, err := cfg.Slatewipe.APIKey(ctx)
+	if err != nil {
+		return nil, err
+	}
+	api, err := slatewipe.New(cfg.Slatewipe.URL, key)
+	if err != nil {
+		return nil, err
+	}
+	b.API = api
 	groups := map[string]slatewipe.Group{}
 	for i, r := range cfg.Rules {
 		g, ok := groups[r.Group]
@@ -160,7 +175,7 @@ func booker(ctx context.Context, cfg config.Config) (*book.Booker, error) {
 			}
 			groups[r.Group] = g
 		}
-		t := book.Target{Group: g, PaidBy: r.PaidBy}
+		t := book.Target{Group: g, PaidBy: r.PaidBy, Auto: automatic(r), Series: r.Series()}
 		for _, m := range g.Members {
 			if m.IsMe && t.PaidBy == "" {
 				t.PaidBy = m.ID
@@ -169,9 +184,21 @@ func booker(ctx context.Context, cfg config.Config) (*book.Booker, error) {
 		if err := t.Check(); err != nil {
 			return nil, fmt.Errorf("rule %d: %w", i+1, err)
 		}
+		if t.Auto != nil {
+			if err := t.Auto.SetLimit(g.Currency); err != nil {
+				return nil, fmt.Errorf("rule %d: %w", i+1, err)
+			}
+		}
 		b.Targets = append(b.Targets, t)
 	}
 	return b, nil
+}
+
+func automatic(r config.Rule) *book.Auto {
+	if !r.Auto {
+		return nil
+	}
+	return &book.Auto{Limit: r.MaxAmount, Interval: r.Interval(), Trust: !r.Verifies()}
 }
 
 // bookAll first collects the new invoices, so that the user knows how many

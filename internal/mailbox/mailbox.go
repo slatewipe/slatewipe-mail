@@ -3,10 +3,12 @@
 package mailbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net"
 	"slices"
@@ -27,6 +29,7 @@ const (
 type Mailbox struct {
 	c    *client.Client
 	stop func() bool
+	txt  lookupTXT
 }
 
 // SignIn connects with encryption from the start; without a valid certificate
@@ -41,7 +44,7 @@ func signIn(ctx context.Context, server, user, password string, tlsConfig *tls.C
 		return nil, fmt.Errorf("connect to %s: %w", server, err)
 	}
 	c.Timeout = timeout
-	b := &Mailbox{c: c, stop: context.AfterFunc(ctx, func() { _ = c.Terminate() })}
+	b := &Mailbox{c: c, stop: context.AfterFunc(ctx, func() { _ = c.Terminate() }), txt: lookup(ctx)}
 	if err := c.Login(user, password); err != nil {
 		b.Close()
 		return nil, fmt.Errorf("sign in as %s: %w", user, err)
@@ -92,11 +95,14 @@ func (b *Mailbox) Open(folder string) (*Folder, error) {
 	if _, err := b.c.Select(folder, true); err != nil { // true: EXAMINE
 		return nil, fmt.Errorf("open folder %q: %w", folder, err)
 	}
-	return &Folder{b.c}, nil
+	return &Folder{b.c, b.txt}, nil
 }
 
 // Folder is valid until its mailbox is closed.
-type Folder struct{ c *client.Client }
+type Folder struct {
+	c   *client.Client
+	txt lookupTXT
+}
 
 func (f *Folder) search(since time.Time) ([]uint32, error) {
 	criteria := imap.NewSearchCriteria()
@@ -130,11 +136,8 @@ func (f *Folder) Mails(since time.Time, filters []Filter) iter.Seq2[Mail, error]
 			if rule < 0 {
 				continue
 			}
-			m, err := f.fetch(h.uid)
+			m, err := f.load(h.uid, filters[rule])
 			m.Rule = rule
-			if err == nil && filters[rule].Body && len(m.Invoices) == 0 {
-				m.useText()
-			}
 			if !yield(m, err) || f.c.State() == imap.LogoutState {
 				return
 			}
@@ -142,24 +145,48 @@ func (f *Folder) Mails(since time.Time, filters []Filter) iter.Seq2[Mail, error]
 	}
 }
 
-func (f *Folder) fetch(uid uint32) (Mail, error) {
-	size, err := f.one(uid, imap.FetchRFC822Size)
+func (f *Folder) load(uid uint32, filter Filter) (Mail, error) {
+	raw, err := f.fetch(uid)
 	if err != nil {
 		return Mail{}, err
 	}
+	m, err := Parse(bytes.NewReader(raw))
+	if err != nil {
+		return m, err
+	}
+	if len(m.Invoices) > 0 {
+		filter.keepInvoices(&m)
+	} else if filter.Body {
+		m.useText()
+	}
+	if filter.Origin && len(m.Invoices) > 0 {
+		m.Origin = checkOrigin(raw, m.header, f.txt)
+	}
+	return m, nil
+}
+
+func (f *Folder) fetch(uid uint32) ([]byte, error) {
+	size, err := f.one(uid, imap.FetchRFC822Size)
+	if err != nil {
+		return nil, err
+	}
 	if size.Size > maxMail {
-		return Mail{}, fmt.Errorf("mail %d is too large", uid)
+		return nil, fmt.Errorf("mail %d is too large", uid)
 	}
 	section := &imap.BodySectionName{Peek: true} // Peek: stays unread
 	msg, err := f.one(uid, section.FetchItem())
 	if err != nil {
-		return Mail{}, err
+		return nil, err
 	}
 	body := msg.GetBody(section)
 	if body == nil {
-		return Mail{}, fmt.Errorf("mail %d has no content", uid)
+		return nil, fmt.Errorf("mail %d has no content", uid)
 	}
-	return Parse(body)
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return nil, fmt.Errorf("load mail %d: %w", uid, err)
+	}
+	return raw, nil
 }
 
 func (f *Folder) one(uid uint32, item imap.FetchItem) (*imap.Message, error) {

@@ -37,7 +37,11 @@ type Booker struct {
 type Target struct {
 	Group  slatewipe.Group
 	PaidBy string // member ID
+	Auto   *Auto  // nil: always ask
+	Series string // see config.Rule.Series
 }
+
+func (t Target) series() string { return t.Group.ID + "\n" + t.Series }
 
 // booking handles one mail.
 type booking struct {
@@ -157,19 +161,8 @@ func (b booking) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachme
 	}
 	b.Term.Printf("     %s\n", text.Clean(a.Name))
 	file := slatewipe.File{Type: a.Type, Data: a.Data, Key: key}
-	id := expenseID(b.Group.ID, key)
-	exists, hasReceipt, err := b.API.FindExpense(ctx, b.Group.ID, id)
-	if err != nil {
+	if finished, err := b.resume(ctx, m, file); finished || err != nil {
 		return err
-	}
-	switch {
-	case exists && hasReceipt:
-		b.Term.Printf("     Already booked.\n")
-		return b.Done.Set(key, state.Done)
-	case exists: // the last run was interrupted
-		return b.attach(ctx, id, file)
-	case b.Done.Stage(key) == state.Booked:
-		return b.deleted(key)
 	}
 
 	e, doubts, err := b.read(ctx, m, file)
@@ -197,10 +190,42 @@ func (b booking) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachme
 			}
 			doubts = nil // the user has looked at every field
 		case answer == "b" && len(doubts) == 0:
-			e.ID = id
-			return b.book(ctx, e, file)
+			e.ID = expenseID(b.Group.ID, key)
+			return b.book(ctx, m, e, file)
 		}
 	}
+}
+
+// resume handles an invoice that an earlier run booked, maybe not completely.
+func (b booking) resume(ctx context.Context, m mailbox.Mail, file slatewipe.File) (finished bool, err error) {
+	id := expenseID(b.Group.ID, file.Key)
+	exists, hasReceipt, err := b.API.FindExpense(ctx, b.Group.ID, id)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		if err := b.remember(m); err != nil {
+			return false, err
+		}
+	}
+	switch {
+	case exists && hasReceipt:
+		b.Term.Printf("     Already booked.\n")
+		return true, b.Done.Set(file.Key, state.Done)
+	case exists: // the last run was interrupted
+		return true, b.attach(ctx, id, file)
+	case b.Done.Stage(file.Key) == state.Booked:
+		return true, b.deleted(file.Key)
+	}
+	return false, nil
+}
+
+// remember notes the booking for the interval of automatic rules.
+func (b booking) remember(m mailbox.Mail) error {
+	if m.Address == "" || m.Date.IsZero() {
+		return nil
+	}
+	return b.Done.AddBooking(m.Address, b.series(), m.Date)
 }
 
 // read scans the invoice. Doubts have to be settled by editing.
@@ -323,12 +348,12 @@ func (b booking) edit(ctx context.Context, e slatewipe.Expense) (slatewipe.Expen
 	return e, err
 }
 
-func (b booking) book(ctx context.Context, e slatewipe.Expense, file slatewipe.File) error {
+func (b booking) book(ctx context.Context, m mailbox.Mail, e slatewipe.Expense, file slatewipe.File) error {
 	e.PaidBy = []slatewipe.Payer{{MemberID: b.PaidBy, Amount: e.Amount}}
 	e.Split = slatewipe.Split{Mode: "equal"}
-	for _, m := range b.Group.Members {
-		if !m.Left {
-			e.Split.Entries = append(e.Split.Entries, slatewipe.SplitEntry{MemberID: m.ID})
+	for _, member := range b.Group.Members {
+		if !member.Left {
+			e.Split.Entries = append(e.Split.Entries, slatewipe.SplitEntry{MemberID: member.ID})
 		}
 	}
 	err := b.API.CreateExpense(ctx, b.Group.ID, e)
@@ -338,7 +363,7 @@ func (b booking) book(ctx context.Context, e slatewipe.Expense, file slatewipe.F
 	if err != nil {
 		return err
 	}
-	if err := b.Done.Set(file.Key, state.Booked); err != nil {
+	if err := errors.Join(b.Done.Set(file.Key, state.Booked), b.remember(m)); err != nil {
 		return err
 	}
 	return b.attach(ctx, e.ID, file)

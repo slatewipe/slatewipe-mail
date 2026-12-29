@@ -16,10 +16,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/slatewipe/slatewipe-mail/internal/atomicfile"
+	"github.com/slatewipe/slatewipe-mail/internal/mailbox"
 )
 
 // The environment variables for the secrets go before the commands.
@@ -40,8 +42,18 @@ type Rule struct {
 	From    []string `toml:"from,omitempty"`
 	Subject []string `toml:"subject,omitempty"`
 	Body    bool     `toml:"body,omitempty"`
-	Group   string   `toml:"group"`   // ID, so that renaming the group changes nothing
-	PaidBy  string   `toml:"paid_by"` // member ID; empty: the owner of the key
+	// Attachment has patterns for the names of the invoices, see mailbox.Filter.
+	Attachment []string `toml:"attachment,omitempty"`
+	// Auto lets --auto book without asking, up to MaxAmount in the currency of
+	// the group. The next invoice of a sender has to wait MinDays. VerifySender
+	// is on if it is missing.
+	Auto         bool   `toml:"auto,omitempty"`
+	MaxAmount    string `toml:"max_amount,omitempty"`
+	MinDays      *int   `toml:"min_days,omitempty"`
+	VerifySender *bool  `toml:"verify_sender,omitempty"`
+
+	Group  string `toml:"group"`   // ID, so that renaming the group changes nothing
+	PaidBy string `toml:"paid_by"` // member ID; empty: the owner of the key
 }
 
 func (r Rule) String() string {
@@ -53,9 +65,60 @@ func (r Rule) String() string {
 		parts = append(parts, "subject with "+strings.Join(r.Subject, " or "))
 	}
 	if r.all() {
-		return "all other mails"
+		parts = append(parts, "all other mails")
+	}
+	if len(r.Attachment) > 0 {
+		parts = append(parts, "attachment "+strings.Join(r.Attachment, " or "))
+	}
+	if r.Auto {
+		parts = append(parts, "automatic up to "+r.MaxAmount)
+		if !r.Verifies() {
+			parts = append(parts, "sender not verified")
+		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// defaultMinDays is less than a month, but more than the time until a reminder.
+const defaultMinDays = 25
+
+// Interval is the shortest time between two automatic bookings.
+func (r Rule) Interval() time.Duration {
+	days := defaultMinDays
+	if r.MinDays != nil {
+		days = *r.MinDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// Series names what the rule selects. The interval counts per series: one
+// sender, like PayPal, may send the receipts of several subscriptions.
+func (r Rule) Series() string {
+	return strings.ToLower(strings.Join(r.Subject, "\n") + "\n\n" + strings.Join(r.Attachment, "\n"))
+}
+
+// Verifies tells whether automatic bookings need a valid signature.
+func (r Rule) Verifies() bool { return r.VerifySender == nil || *r.VerifySender }
+
+// checkAuto keeps the risk small: a mail can say anything.
+func (r Rule) checkAuto() error {
+	switch {
+	case !r.Auto && (r.MaxAmount != "" || r.MinDays != nil || r.VerifySender != nil):
+		return errors.New("max_amount, min_days and verify_sender only work with auto = true")
+	case !r.Auto:
+		return nil
+	case r.Body && !r.Verifies():
+		return errors.New("auto with body = true needs a verified sender, remove verify_sender = false")
+	case r.Body && len(r.Subject) == 0:
+		return errors.New("auto with body = true needs a subject, like “Payment to Spotify”")
+	case len(r.From) == 0 || slices.ContainsFunc(r.From, func(s string) bool { return strings.Index(s, "@") < 1 }):
+		return errors.New("auto needs the full addresses of the senders in from, not only domains")
+	case r.MaxAmount == "":
+		return errors.New(`auto needs a limit, like max_amount = "120.00"`)
+	case r.MinDays != nil && (*r.MinDays < 0 || *r.MinDays > 3650):
+		return errors.New("min_days must be between 0 and 3650")
+	}
+	return nil
 }
 
 func (r Rule) all() bool { return len(r.From)+len(r.Subject) == 0 }
@@ -165,14 +228,22 @@ func (c Config) CheckRules() error {
 	}
 	for i, r := range c.Rules {
 		switch {
-		case slices.ContainsFunc(slices.Concat(r.From, r.Subject), func(s string) bool { return strings.TrimSpace(s) == "" }):
-			return fmt.Errorf("rule %d: from and subject must not contain empty texts", i+1)
+		case slices.ContainsFunc(slices.Concat(r.From, r.Subject, r.Attachment), func(s string) bool { return strings.TrimSpace(s) == "" }):
+			return fmt.Errorf("rule %d: from, subject and attachment must not contain empty texts", i+1)
 		case r.all() && strings.EqualFold(c.Mail.Folder, "INBOX"):
 			return fmt.Errorf("rule %d: your inbox also has private mails, choose senders or words in the subject", i+1)
 		case r.all() && i < len(c.Rules)-1:
 			return fmt.Errorf("rule %d takes all mails, so it must be the last one", i+1)
 		case r.Group == "":
 			return fmt.Errorf("rule %d: the group is missing", i+1)
+		}
+		for _, p := range r.Attachment {
+			if err := mailbox.CheckPattern(p); err != nil {
+				return fmt.Errorf("rule %d: attachment %q is not a valid pattern", i+1, p)
+			}
+		}
+		if err := r.checkAuto(); err != nil {
+			return fmt.Errorf("rule %d: %w", i+1, err)
 		}
 	}
 	return nil

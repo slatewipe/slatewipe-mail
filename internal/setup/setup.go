@@ -45,7 +45,7 @@ type Setup struct {
 func (s *Setup) Run(ctx context.Context, c config.Config) (config.Config, error) {
 	s.Term.Printf(`This tool looks for invoices in the mails you select and changes nothing in your mailbox.
 The attachments of these mails go to Slatewipe and to the AI provider you use there.
-Nothing is booked before you agree.
+Nothing is booked before you agree, unless you turn on auto in the settings file.
 Everyone in the group can open the invoices you book. Ctrl-C ends the setup.
 `)
 	senders, err := s.mail(ctx, &c.Mail)

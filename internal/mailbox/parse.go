@@ -31,11 +31,14 @@ const (
 
 type Mail struct {
 	From, Subject string
+	Address       string // of the sender, in lower case
 	Date          time.Time
 	Invoices      []Attachment
 	Skipped       []Skipped
-	Rule          int // index of the filter that selected it
+	Rule          int    // index of the filter that selected it
+	Origin        Origin // only checked if the filter asks for it
 
+	header      mail.Header
 	id          string // Message-ID
 	plain, html string
 }
@@ -88,10 +91,12 @@ func Parse(r io.Reader) (Mail, error) {
 	var m Mail
 	h := mail.Header{Header: e.Header}
 	m.Subject, _ = h.Subject()
-	m.Date, _ = h.Date()
+	date, _ := h.Date()
+	m.Date = date.Local() // the day as the user knows it, not as in the zone of the sender
 	m.id, _ = h.MessageID()
 	name, address := sender(h)
-	m.From = cmp.Or(name, address)
+	m.From, m.Address = cmp.Or(name, address), strings.ToLower(address)
+	m.header = h
 	return m, m.collect(e, 0)
 }
 

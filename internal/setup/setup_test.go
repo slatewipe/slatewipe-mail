@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -176,6 +177,9 @@ func TestProviderOf(t *testing.T) {
 }
 
 func TestQuote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("only for the keychain of macOS")
+	}
 	for _, s := range []string{"anna@example.com", "o'neil", "$(false) `x` \"y\" \\"} {
 		out, err := exec.CommandContext(t.Context(), "sh", "-c", "printf %s "+quote(s)).Output() //nolint:gosec // the point of the test
 		if err != nil || string(out) != s {
