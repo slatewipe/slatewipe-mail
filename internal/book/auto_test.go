@@ -95,6 +95,9 @@ func TestRunAuto(t *testing.T) {
 			if tt.wantEr == "" && err != nil || tt.wantEr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantEr)) {
 				t.Fatalf("got error %v, want %q", err, tt.wantEr)
 			}
+			if tt.api.scans > 0 && tt.api.scanCurrency != group.Currency {
+				t.Errorf("scanned for currency %q, the group has %q", tt.api.scanCurrency, group.Currency)
+			}
 			if len(tt.api.created) != tt.booked || tt.api.scans != tt.scans || b.Done.Stage(invoice.Key()) != tt.stage {
 				t.Errorf("%d booked, %d scans, stage %q", len(tt.api.created), tt.api.scans, b.Done.Stage(invoice.Key()))
 			}

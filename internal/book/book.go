@@ -20,7 +20,7 @@ import (
 
 // API is what booking needs from Slatewipe.
 type API interface {
-	Scan(ctx context.Context, f slatewipe.File) (slatewipe.Draft, error)
+	Scan(ctx context.Context, f slatewipe.File, currency string) (slatewipe.Draft, error)
 	FindExpense(ctx context.Context, groupID, id string) (exists, hasReceipt bool, err error)
 	CreateExpense(ctx context.Context, groupID string, e slatewipe.Expense) error
 	AttachReceipt(ctx context.Context, groupID, expenseID string, f slatewipe.File) error
@@ -231,7 +231,7 @@ func (b booking) remember(m mailbox.Mail) error {
 // read scans the invoice. Doubts have to be settled by editing.
 func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) (e slatewipe.Expense, doubts []string, err error) {
 	b.Term.Printf("     Reading …\n")
-	d, err := b.API.Scan(ctx, file)
+	d, err := b.API.Scan(ctx, file, b.Group.Currency)
 	apiErr, isAPIErr := errors.AsType[*slatewipe.Error](err)
 	switch {
 	case isAPIErr && apiErr.Status == http.StatusBadRequest && apiErr.Field == "pdfText":
