@@ -3,6 +3,7 @@ package mailbox
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -128,5 +129,34 @@ func TestDateInLocalZone(t *testing.T) {
 	m, err = Parse(strings.NewReader(strings.Replace(raw, "Date: ", "X-Date: ", 1)))
 	if err != nil || !m.Date.IsZero() {
 		t.Errorf("without a date: %s, %v", m.Date, err)
+	}
+}
+
+// A mail built to be slow: reading a part costs time for every level around
+// it (ML104).
+func TestParseTooComplex(t *testing.T) {
+	nested := "Content-Type: text/plain\r\n\r\nHello\r\n"
+	for i := range maxNesting + 5 {
+		nested = fmt.Sprintf("Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n%s\r\n--b%d--\r\n", i, i, nested, i)
+	}
+	var many []string
+	for range maxParts + 5 {
+		many = append(many, "Content-Type: text/plain\r\n\r\nHello\r\n")
+	}
+	for name, raw := range map[string]string{
+		"levels": "From: a@example.com\r\nMIME-Version: 1.0\r\n" + nested,
+		"parts":  build("x", many...),
+	} {
+		if _, err := Parse(strings.NewReader(raw)); !errors.Is(err, errTooComplex) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	// What mail programs really send stays readable.
+	usual := "Content-Type: text/plain\r\n\r\nHello\r\n"
+	for i := range 6 {
+		usual = fmt.Sprintf("Content-Type: multipart/mixed; boundary=b%d\r\n\r\n--b%d\r\n%s\r\n--b%d--\r\n", i, i, usual, i)
+	}
+	if _, err := Parse(strings.NewReader("From: a@example.com\r\nMIME-Version: 1.0\r\n" + usual)); err != nil {
+		t.Errorf("six levels: %v", err)
 	}
 }

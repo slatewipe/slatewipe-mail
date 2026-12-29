@@ -15,6 +15,7 @@ func TestChoose(t *testing.T) {
 		"only HTML":          {"", "<p>Hi<br>you</p>", "Hi\nyou"},
 		"no amounts":         {"Hello", "<p>Hi</p>", "Hello"},
 		"nothing":            {" \n", "", ""},
+		"links, other ways":  {"Total 1.00\nSee HTTPS://Shop.example/a or www.shop.example/login?t=1 now", "", "Total 1.00\nSee or now"},
 		"links":              {"Pay 1.00 here: https://shop.example/login?token=abc now\nOpen <https://x.example/a>.", "", "Pay 1.00 here: now\nOpen ."},
 	}
 	for name, tt := range tests {

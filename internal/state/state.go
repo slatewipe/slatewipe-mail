@@ -100,7 +100,9 @@ func (s *Store) Set(key string, stage Stage) error {
 	return save(s.path, s.stages)
 }
 
-// AddBooking remembers the date of a mail whose invoice was booked.
+// AddBooking remembers the date of a mail whose invoice was booked, or waits
+// for the user to decide: either way a second invoice of the series that
+// follows shortly is about the same money.
 func (s *Store) AddBooking(sender, series string, mail time.Time) error {
 	if err := s.load(); err != nil {
 		return err

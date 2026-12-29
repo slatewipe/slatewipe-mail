@@ -165,7 +165,7 @@ func (b booking) invoice(ctx context.Context, m mailbox.Mail, a mailbox.Attachme
 		return err
 	}
 
-	e, doubts, err := b.read(ctx, m, file)
+	e, doubts, _, err := b.read(ctx, m, file)
 	if err != nil {
 		return err
 	}
@@ -228,8 +228,10 @@ func (b booking) remember(m mailbox.Mail) error {
 	return b.Done.AddBooking(m.Address, b.series(), m.Date)
 }
 
-// read scans the invoice. Doubts have to be settled by editing.
-func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) (e slatewipe.Expense, doubts []string, err error) {
+// read scans the invoice. Doubts have to be settled by editing. named tells
+// whether the invoice says which currency it is in: if not, the amount is
+// taken as the group's, which a person sees and a rule does not.
+func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) (e slatewipe.Expense, doubts []string, named bool, err error) {
 	b.Term.Printf("     Reading …\n")
 	d, err := b.API.Scan(ctx, file, b.Group.Currency)
 	apiErr, isAPIErr := errors.AsType[*slatewipe.Error](err)
@@ -239,11 +241,11 @@ func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) 
 	case isAPIErr && (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusRequestEntityTooLarge):
 		doubts = append(doubts, "Slatewipe cannot read this file. Fill in the fields yourself.")
 	case isAPIErr && apiErr.Type == "ai-consent-required":
-		return e, nil, errors.New("allow the AI provider to read your receipts first: Slatewipe, Account, “AI for receipts”")
+		return e, nil, false, errors.New("allow the AI provider to read your receipts first: Slatewipe, Account, “AI for receipts”")
 	case isAPIErr && apiErr.Status == http.StatusPaymentRequired && apiErr.Field == "receiptScans":
-		return e, nil, errors.New("your scans for this month are used up")
+		return e, nil, false, errors.New("your scans for this month are used up")
 	case err != nil:
-		return e, nil, err
+		return e, nil, false, err
 	}
 
 	e = slatewipe.Expense{Title: title(d.Merchant), Category: d.Category, Amount: d.Total, Currency: b.Group.Currency, Date: d.Date}
@@ -260,7 +262,7 @@ func (b booking) read(ctx context.Context, m mailbox.Mail, file slatewipe.File) 
 	if len(doubts) == 0 && (e.Amount <= 0 || !validDate(e.Date) || e.Title == "") {
 		doubts = append(doubts, "Something is missing.")
 	}
-	return e, doubts, nil
+	return e, doubts, d.Currency != "", nil
 }
 
 func warning(code string) string {
@@ -357,7 +359,7 @@ func (b booking) book(ctx context.Context, m mailbox.Mail, e slatewipe.Expense, 
 		}
 	}
 	err := b.API.CreateExpense(ctx, b.Group.ID, e)
-	if apiErr, ok := errors.AsType[*slatewipe.Error](err); ok && apiErr.Status == http.StatusConflict {
+	if usedID(err) {
 		return b.deleted(file.Key) // the ID was used, but the expense is gone
 	}
 	if err != nil {
@@ -371,19 +373,56 @@ func (b booking) book(ctx context.Context, m mailbox.Mail, e slatewipe.Expense, 
 
 func (b booking) attach(ctx context.Context, id string, file slatewipe.File) error {
 	err := b.API.AttachReceipt(ctx, b.Group.ID, id, file)
-	if apiErr, ok := errors.AsType[*slatewipe.Error](err); ok {
-		switch apiErr.Status {
-		case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusRequestEntityTooLarge:
-			// Trying again would not help.
-			b.Term.Printf("     Booked, but without the invoice. %s\n", text.Line(apiErr.Error()))
-			return b.Done.Set(file.Key, state.Done)
-		}
+	if apiErr, ok := errors.AsType[*slatewipe.Error](err); ok && noRoom(apiErr) {
+		// Trying again would not help.
+		b.Term.Printf("     Booked, but without the invoice. %s\n", text.Line(apiErr.Error()))
+		return b.Done.Set(file.Key, state.Done)
 	}
 	if err != nil {
 		return fmt.Errorf("booked, but the invoice is not attached yet, run this again: %w", err)
 	}
 	b.Term.Printf("     Booked, invoice attached.\n")
 	return b.Done.Set(file.Key, state.Done)
+}
+
+// noRoom tells that Slatewipe will not take this file for the expense, now or
+// on the next run: it is not readable, too large (a photo may have 3 MB, less
+// than a scan takes), not in the plan, or the group has reached its limit of
+// receipts (409 with the field). Waiting for it would stop every run at this
+// invoice.
+func noRoom(e *slatewipe.Error) bool {
+	switch e.Status {
+	case http.StatusBadRequest, http.StatusPaymentRequired, http.StatusRequestEntityTooLarge:
+		return true
+	case http.StatusConflict:
+		return e.Field == "receipts" || e.Field == "receiptBytes"
+	}
+	return false
+}
+
+// usedID tells that the ID of the expense was used before and the expense is
+// gone. Slatewipe answers 409 for other reasons too: a limit of the group
+// (with the field) or a first attempt that is still running (with a type).
+func usedID(err error) bool {
+	e, ok := errors.AsType[*slatewipe.Error](err)
+	return ok && e.Status == http.StatusConflict && e.Field == "" && e.Type == ""
+}
+
+// refused tells that Slatewipe will not take this expense on the next run
+// either: it is not valid, the key may not write here, the group is gone or
+// full. A server that is down or busy is not meant.
+func refused(err error) bool {
+	e, ok := errors.AsType[*slatewipe.Error](err)
+	if !ok {
+		return false
+	}
+	switch e.Status {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
+		return true
+	case http.StatusConflict:
+		return e.Field != ""
+	}
+	return false
 }
 
 func (b booking) deleted(key string) error {

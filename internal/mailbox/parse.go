@@ -27,7 +27,16 @@ const (
 	maxText   = 2 << 20
 	// maxDepth limits mails forwarded inside mails.
 	maxDepth = 5
+	// maxNesting and maxParts limit what a mail may be built of. Reading a
+	// part costs time for every level around it: a small mail with thousands
+	// of levels would keep every run busy for minutes. Real mails have a
+	// handful of levels and parts.
+	maxNesting = 20
+	maxParts   = 500
 )
+
+// errTooComplex is returned for a mail that is built to be slow to read.
+var errTooComplex = errors.New("the mail has too many parts or levels")
 
 type Mail struct {
 	From, Subject string
@@ -41,6 +50,7 @@ type Mail struct {
 	header      mail.Header
 	id          string // Message-ID
 	plain, html string
+	parts       int // read so far, of forwarded mails too
 }
 
 // Attachment is a file that Slatewipe can read.
@@ -50,6 +60,10 @@ type Attachment struct {
 	Data []byte
 	mail string // the invoice is the text of the mail with this ID
 }
+
+// FromText tells that the invoice is the text of the mail, not a file in it.
+// Such an invoice is told from a copy only by the Message-ID of its mail.
+func (a Attachment) FromText() bool { return a.mail != "" }
 
 // Skipped is an attachment that looks like an invoice but cannot be used.
 type Skipped struct{ Name, Reason string }
@@ -65,8 +79,8 @@ func (a Attachment) Key() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// useText makes the text of the mail the invoice.
-func (m *Mail) useText() {
+// UseText makes the text of the mail the invoice.
+func (m *Mail) UseText() {
 	body := mailtext.Choose(m.plain, m.html)
 	if body == "" {
 		return
@@ -101,10 +115,13 @@ func Parse(r io.Reader) (Mail, error) {
 }
 
 func (m *Mail) collect(e *message.Entity, depth int) error {
-	err := e.Walk(func(_ []int, part *message.Entity, err error) error {
+	err := e.Walk(func(path []int, part *message.Entity, err error) error {
 		// An unknown charset only garbles some letters of the text.
 		if err != nil && !message.IsUnknownCharset(err) && !message.IsUnknownEncoding(err) {
 			return err
+		}
+		if m.parts++; len(path) > maxNesting || m.parts > maxParts {
+			return errTooComplex
 		}
 		declared, _, _ := part.Header.ContentType()
 		if strings.HasPrefix(declared, "multipart/") {
@@ -127,7 +144,8 @@ func (m *Mail) collect(e *message.Entity, depth int) error {
 
 func (m *Mail) addText(part *message.Entity, data []byte) {
 	declared, _, _ := part.Header.ContentType()
-	if disposition, _, _ := part.Header.ContentDisposition(); disposition == "attachment" || len(data) > maxText {
+	// maxText for all of the text: the parts are appended one by one.
+	if disposition, _, _ := part.Header.ContentDisposition(); disposition == "attachment" || len(m.plain)+len(m.html)+len(data) > maxText {
 		return
 	}
 	switch declared {

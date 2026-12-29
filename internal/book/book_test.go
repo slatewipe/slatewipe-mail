@@ -104,7 +104,13 @@ func TestRun(t *testing.T) {
 		output  string
 		wantErr string
 	}{
-		"book":                  {fake{draft: good}, "b\n", "Stadtwerke Köln 8460 2026-12-20", state.Done, "84.60 EUR", ""},
+		"book": {fake{draft: good}, "b\n", "Stadtwerke Köln 8460 2026-12-20", state.Done, "84.60 EUR", ""},
+		// The group's limit of receipts: the next run must not stop here again (ML101).
+		"no room for receipts": {fake{draft: good, attachTo: problem(409, "", "receipts")}, "b\n", "Stadtwerke Köln 8460 2026-12-20", state.Done, "without the invoice", ""},
+		// Not every 409 means that the ID was used (ML103).
+		"group is full":         {fake{draft: good, createErr: problem(409, "", "entries")}, "b\n", "", state.New, "", "409"},
+		"first try still runs":  {fake{draft: good, createErr: problem(409, "idempotency-in-progress", "")}, "b\n", "", state.New, "", "409"},
+		"ID used before":        {fake{draft: good, createErr: problem(409, "", "")}, "b\n", "", state.Done, "deleted in Slatewipe", ""},
 		"unclear answers":       {fake{draft: good}, "\nyes\nB\n", "Stadtwerke Köln 8460 2026-12-20", state.Done, "", ""},
 		"skip":                  {fake{draft: good}, "s\n", "", state.Skipped, "", ""},
 		"quit":                  {fake{draft: good}, "q\n", "", state.New, "come up again", ""},

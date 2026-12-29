@@ -170,3 +170,27 @@ func TestAttachmentAndOriginOnServer(t *testing.T) {
 		}
 	}
 }
+
+// Whoever has a signed mail can send it again under a new Message-ID, unless
+// the sender signed that too (ML107).
+func TestOriginCoversTheID(t *testing.T) {
+	s := newSigner(t)
+	raw := strings.Replace(build("Invoice", part("application/pdf", `attachment; filename="a.pdf"`, pdf)),
+		"MIME-Version", "Message-ID: <1@example.com>\r\nMIME-Version", 1)
+	for name, tt := range map[string]struct {
+		mail string
+		id   bool
+	}{
+		"ID signed":           {s.sign(t, raw, "example.com", "s", "From", "Subject", "Date", "Message-ID"), true},
+		"ID not signed":       {s.sign(t, raw, "example.com", "s"), false},
+		"second one signs it": {s.sign(t, s.sign(t, raw, "example.com", "s"), "example.com", "s", "From", "Subject", "Date", "Message-ID"), true},
+	} {
+		e, err := message.Read(strings.NewReader(tt.mail))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := checkOrigin([]byte(tt.mail), mail.Header{Header: e.Header}, s.txt); !got.Proven || got.ID != tt.id {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}

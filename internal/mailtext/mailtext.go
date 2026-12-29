@@ -14,7 +14,7 @@ import (
 var (
 	price = regexp.MustCompile(`\d[.,]\d\d\b`)
 	// Links may sign people in, and the whole group can open the PDF.
-	link = regexp.MustCompile(`[<(\[]*\bhttps?://[^\s<>]+[>)\]]*`)
+	link = regexp.MustCompile(`(?i)[<(\[]*\b(?:https?://|www\.)[^\s<>]+[>)\]]*`)
 )
 
 // Choose returns the version of the mail that shows an amount, preferably the

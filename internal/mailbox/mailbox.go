@@ -157,7 +157,7 @@ func (f *Folder) load(uid uint32, filter Filter) (Mail, error) {
 	if len(m.Invoices) > 0 {
 		filter.keepInvoices(&m)
 	} else if filter.Body {
-		m.useText()
+		m.UseText()
 	}
 	if filter.Origin && len(m.Invoices) > 0 {
 		m.Origin = checkOrigin(raw, m.header, f.txt)
