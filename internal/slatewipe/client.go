@@ -169,15 +169,18 @@ func (c *Client) ScanAllowed(ctx context.Context) (bool, error) {
 
 // Scan has the AI read a receipt. Nothing is booked. Scanning the same file
 // again within 24 hours returns the first answer and does not cost a scan.
-func (c *Client) Scan(ctx context.Context, f File) (Draft, error) {
-	b, err := upload(f)
+// currency is the group's: amounts of an invoice that names no currency come
+// in its minor units, so 1200 yen are 1200 and not 120000.
+func (c *Client) Scan(ctx context.Context, f File, currency string) (Draft, error) {
+	b, err := upload(f, "currency", currency)
 	if err != nil {
 		return Draft{}, err
 	}
 	var r struct {
 		Draft Draft `json:"draft"`
 	}
-	return r.Draft, c.do(ctx, http.MethodPost, "/receipts", b, "scan-"+f.Key, &r)
+	// The key covers the whole request: the same file for another currency is another scan.
+	return r.Draft, c.do(ctx, http.MethodPost, "/receipts", b, "scan-"+currency+"-"+f.Key, &r)
 }
 
 // CreateExpense uses the ID in e. The server accepts each ID once, even after
@@ -221,11 +224,17 @@ type body struct {
 
 // upload builds the form. The API compares repeated requests byte by byte, so
 // the boundary must not be random; the hash of the file cannot be in the file.
-func upload(f File) (body, error) {
+// upload builds the form with the file and text fields (name, value, ...).
+func upload(f File, fields ...string) (body, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	if err := w.SetBoundary("slw" + f.Key); err != nil {
 		return body{}, err
+	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		if err := w.WriteField(fields[i], fields[i+1]); err != nil {
+			return body{}, err
+		}
 	}
 	part, err := w.CreatePart(textproto.MIMEHeader{
 		"Content-Disposition": {`form-data; name="image"; filename="invoice"`},

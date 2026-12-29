@@ -52,7 +52,7 @@ var file = File{Type: "application/pdf", Data: []byte("%PDF-1"), Key: strings.Re
 func TestScanIsRepeatable(t *testing.T) {
 	c, requests, _ := serve(t, answer(200, `{"draft":{"merchant":"Shop","total":8460,"currency":"EUR","warnings":[{"code":"itemsMismatch"}]}}`))
 	for range 2 {
-		d, err := c.Scan(t.Context(), file)
+		d, err := c.Scan(t.Context(), file, "JPY")
 		if err != nil || d.Total != 8460 || d.Merchant != "Shop" || len(d.Warnings) != 1 {
 			t.Fatalf("got %+v, %v", d, err)
 		}
@@ -60,6 +60,9 @@ func TestScanIsRepeatable(t *testing.T) {
 	r := *requests
 	if r[0] != r[1] || r[0].idempotencyKey == "" || !bytes.Contains([]byte(r[0].body), file.Data) {
 		t.Errorf("both requests must be the same: %+v", r)
+	}
+	if !strings.Contains(r[0].body, "name=\"currency\"\r\n\r\nJPY\r\n") || !strings.Contains(r[0].idempotencyKey, "JPY") {
+		t.Errorf("the scan must name the group's currency: key %q", r[0].idempotencyKey)
 	}
 }
 

@@ -23,11 +23,13 @@ type fake struct {
 	draft                        slatewipe.Draft
 	scanErr, createErr, attachTo error
 	scans                        int
+	scanCurrency                 string // of the last scan
 	created                      []slatewipe.Expense
 	receipts                     map[string]bool // expense ID → has a receipt
 }
 
-func (f *fake) Scan(context.Context, slatewipe.File) (slatewipe.Draft, error) {
+func (f *fake) Scan(_ context.Context, _ slatewipe.File, currency string) (slatewipe.Draft, error) {
+	f.scanCurrency = currency
 	f.scans++
 	return f.draft, f.scanErr
 }
