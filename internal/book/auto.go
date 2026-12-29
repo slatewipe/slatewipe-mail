@@ -121,7 +121,11 @@ func (b *Booker) RunAuto(ctx context.Context, mails iter.Seq2[mailbox.Mail, erro
 }
 
 func (b *Booker) head(m mailbox.Mail) {
-	b.Term.Printf("\n%s <%s> · %q\n", text.Clean(m.From), text.Clean(m.Address), text.Clean(m.Subject))
+	date := "no date"
+	if !m.Date.IsZero() {
+		date = m.Date.Format(time.DateOnly)
+	}
+	b.Term.Printf("\n%s  %s <%s> · %q\n", date, text.Clean(m.From), text.Clean(m.Address), text.Clean(m.Subject))
 }
 
 // asks returns why the user has to decide about a mail, before anything of it

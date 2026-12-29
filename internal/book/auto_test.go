@@ -68,8 +68,8 @@ func TestRunAuto(t *testing.T) {
 		stage          state.Stage
 		output, wantEr string
 	}{
-		"booked":              {fake{draft: good}, proven("2026-12-20", invoice), 1, 1, state.Done, "1 done, 0 waiting", ""},
-		"exactly the limit":   {draft(func(d *slatewipe.Draft) { d.Total = 10000 }), proven("2026-12-20", invoice), 1, 1, state.Done, "", ""},
+		"booked":              {fake{draft: good}, proven("2026-12-20", invoice), 1, 1, state.Done, "2026-12-20  Stadtwerke <bill@power.example>", ""},
+		"exactly the limit":   {draft(func(d *slatewipe.Draft) { d.Total = 10000 }), proven("2026-12-20", invoice), 1, 1, state.Done, "1 done, 0 waiting", ""},
 		"above the limit":     {draft(func(d *slatewipe.Draft) { d.Total = 10001 }), proven("2026-12-20", invoice), 0, 1, state.Waiting, "above 100.00 EUR", ""},
 		"other currency":      {draft(func(d *slatewipe.Draft) { d.Currency = "USD" }), proven("2026-12-20", invoice), 0, 1, state.Waiting, "the AI was not sure", ""},
 		"no total":            {draft(func(d *slatewipe.Draft) { d.Total = 0 }), proven("2026-12-20", invoice), 0, 1, state.Waiting, "the AI was not sure", ""},
@@ -83,7 +83,7 @@ func TestRunAuto(t *testing.T) {
 			0, 0, state.New, "the mail is not signed", ""},
 		"never checked":       {fake{draft: good}, change(func(m *mailbox.Mail) { m.Origin = mailbox.Origin{} }), 0, 0, state.New, "nobody checked", ""},
 		"several attachments": {fake{draft: good}, proven("2026-12-20", invoice, terms), 0, 0, state.New, "2 attachments", ""},
-		"no date":             {fake{draft: good}, change(func(m *mailbox.Mail) { m.Date = time.Time{} }), 0, 0, state.New, "date of the mail", ""},
+		"no date":             {fake{draft: good}, change(func(m *mailbox.Mail) { m.Date = time.Time{} }), 0, 0, state.New, "no date  Stadtwerke", ""},
 		"from the future":     {fake{draft: good}, change(func(m *mailbox.Mail) { m.Date = time.Now().AddDate(0, 0, 3) }), 0, 0, state.New, "date of the mail", ""},
 		"rule without auto":   {fake{draft: good}, change(func(m *mailbox.Mail) { m.Rule = 1 }), 0, 0, state.New, "does not say auto", ""},
 		"no invoice":          {fake{draft: good}, proven("2026-12-20"), 0, 0, state.New, "", ""},
