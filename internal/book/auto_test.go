@@ -77,6 +77,11 @@ func TestRunAuto(t *testing.T) {
 		"old date":            {draft(func(d *slatewipe.Draft) { d.Date = "2025-12-20" }), proven("2026-12-20", invoice), 0, 1, state.Waiting, "date of the invoice", ""},
 		"scan without text":   {fake{scanErr: problem(400, "", "pdfText")}, proven("2026-12-20", invoice), 0, 1, state.Waiting, "the AI was not sure", ""},
 		"refused":             {fake{draft: good, createErr: problem(400, "", "date")}, proven("2026-12-20", invoice), 0, 1, state.Waiting, "did not accept", ""},
+		"no currency":         {draft(func(d *slatewipe.Draft) { d.Currency = "" }), proven("2026-12-20", invoice), 0, 1, state.Waiting, "does not say which currency", ""},
+		"key may not write":   {fake{draft: good, createErr: problem(403, "", "")}, proven("2026-12-20", invoice), 0, 1, state.Waiting, "did not accept the expense: Slatewipe answered 403", ""},
+		"group is gone":       {fake{draft: good, createErr: problem(404, "", "")}, proven("2026-12-20", invoice), 0, 1, state.Waiting, "did not accept", ""},
+		"group is full":       {fake{draft: good, createErr: problem(409, "", "entries")}, proven("2026-12-20", invoice), 0, 1, state.Waiting, "did not accept", ""},
+		"still being booked":  {fake{draft: good, createErr: problem(409, "idempotency-in-progress", "")}, proven("2026-12-20", invoice), 0, 1, state.New, "", "409"},
 		"no scans left":       {fake{scanErr: problem(402, "", "receiptScans")}, proven("2026-12-20", invoice), 0, 1, state.New, "", "used up"},
 		"server down":         {fake{draft: good, createErr: problem(503, "", "")}, proven("2026-12-20", invoice), 0, 1, state.New, "", "503"},
 		"not proven": {fake{draft: good}, change(func(m *mailbox.Mail) { m.Origin = mailbox.Origin{Reason: "the mail is not signed"} }),
@@ -274,5 +279,59 @@ func TestAutoSeries(t *testing.T) { // two subscriptions paid with PayPal
 	}
 	if b.Done.Stage(file("again").Key()) != state.Waiting {
 		t.Error("the second one of a series must wait")
+	}
+}
+
+// A waiting invoice is about money too: the reminder that follows it must not
+// be booked by the rule before the user has decided (ML106).
+func TestWaitingCountsForTheInterval(t *testing.T) {
+	expensive := good
+	expensive.Total = 10001
+	api := &fake{draft: expensive}
+	b, out := autoBooker(t, api)
+	if err := b.RunAuto(t.Context(), seq(proven("2026-12-20", invoice)), 10, false); err != nil {
+		t.Fatal(err)
+	}
+	if b.Done.Stage(invoice.Key()) != state.Waiting {
+		t.Fatalf("the first invoice is %q:\n%s", b.Done.Stage(invoice.Key()), out)
+	}
+	api.draft = good
+	if err := b.RunAuto(t.Context(), seq(proven("2026-12-27", terms)), 10, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.created) != 0 || b.Done.Stage(terms.Key()) != state.Waiting || !strings.Contains(out.String(), "less than") {
+		t.Errorf("%d booked, the reminder is %q:\n%s", len(api.created), b.Done.Stage(terms.Key()), out)
+	}
+}
+
+// The text of a mail is told from a copy by its Message-ID alone: a rule books
+// it only if the sender signed that as well (ML107).
+func TestAutoTextNeedsASignedID(t *testing.T) {
+	const raw = "From: Shop <shop@example.com>\r\nSubject: Receipt\r\nDate: Sun, 20 Dec 2026 10:00:00 +0100\r\n" +
+		"Message-ID: <1@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nTotal 84.60 EUR\r\n"
+	for name, tt := range map[string]struct {
+		origin mailbox.Origin
+		booked int
+		output string
+	}{
+		"ID signed":     {mailbox.Origin{Proven: true, ID: true}, 1, "1 done"},
+		"ID not signed": {mailbox.Origin{Proven: true}, 0, "does not cover the Message-ID"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, err := mailbox.Parse(strings.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.UseText()
+			m.Origin = tt.origin
+			api := &fake{draft: good}
+			b, out := autoBooker(t, api)
+			if err := b.RunAuto(t.Context(), seq(m), 10, false); err != nil {
+				t.Fatal(err)
+			}
+			if len(api.created) != tt.booked || api.scans != tt.booked || !strings.Contains(out.String(), tt.output) {
+				t.Errorf("%d booked, %d scans:\n%s", len(api.created), api.scans, out)
+			}
+		})
 	}
 }

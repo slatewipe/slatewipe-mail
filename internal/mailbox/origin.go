@@ -24,6 +24,9 @@ const (
 type Origin struct {
 	Proven bool
 	Reason string // why it is not proven
+	// ID tells that the signature covers the Message-ID too. Without that,
+	// whoever has the mail can send it again under a new ID, validly signed.
+	ID bool
 }
 
 type lookupTXT func(domain string) ([]string, error)
@@ -55,7 +58,7 @@ func checkOrigin(raw []byte, h mail.Header, txt lookupTXT) Origin {
 	if err != nil && !errors.Is(err, dkim.ErrTooManySignatures) {
 		return Origin{Reason: "the signature of the mail is not readable"}
 	}
-	reason, others := "", []string{}
+	reason, others, proven := "", []string{}, false
 	for _, s := range signatures {
 		if !sameOwner(s.Domain, domain) {
 			if s.Err == nil { // for example the service that sent the mail
@@ -65,7 +68,10 @@ func checkOrigin(raw []byte, h mail.Header, txt lookupTXT) Origin {
 		}
 		switch {
 		case s.Err == nil && signs(s, "Subject") && signs(s, "Date"):
-			return Origin{Proven: true}
+			if signs(s, "Message-ID") {
+				return Origin{Proven: true, ID: true}
+			}
+			proven = true // another signature may cover the ID
 		case s.Err == nil:
 			reason = "the signature does not cover subject and date"
 		case dkim.IsTempFail(s.Err):
@@ -75,6 +81,8 @@ func checkOrigin(raw []byte, h mail.Header, txt lookupTXT) Origin {
 		}
 	}
 	switch {
+	case proven:
+		return Origin{Proven: true}
 	case reason != "":
 	case len(others) > 0:
 		reason = "the mail is only signed by " + strings.Join(others, " and ") + ", not by the domain of the sender"

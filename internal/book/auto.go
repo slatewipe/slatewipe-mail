@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"net/http"
 	"slices"
 	"time"
 
@@ -148,6 +147,8 @@ func (b *Booker) asks(m mailbox.Mail) string {
 			return "nobody checked where the mail comes from"
 		}
 		return m.Origin.Reason
+	case !auto.Trust && m.Invoices[0].FromText() && !m.Origin.ID:
+		return "the signature does not cover the Message-ID, and only that tells this mail from a copy of it"
 	case m.Date.IsZero() || m.Date.After(time.Now().Add(24*time.Hour)):
 		return "the date of the mail is missing or in the future"
 	}
@@ -183,7 +184,7 @@ func (b booking) auto(ctx context.Context, m mailbox.Mail) (string, error) {
 	if finished, err := b.resume(ctx, m, file); finished || err != nil {
 		return "", err
 	}
-	e, doubts, err := b.read(ctx, m, file)
+	e, doubts, named, err := b.read(ctx, m, file)
 	if err != nil {
 		return "", err
 	}
@@ -192,6 +193,8 @@ func (b booking) auto(ctx context.Context, m mailbox.Mail) (string, error) {
 	switch {
 	case len(doubts) > 0:
 		reason = "the AI was not sure"
+	case !named:
+		reason = "the invoice does not say which currency it is in"
 	case e.Amount > b.Auto.MaxAmount:
 		reason = "the amount is above " + money.Format(b.Auto.MaxAmount, b.Group.Currency)
 	case !plausible(e.Date, m.Date):
@@ -201,12 +204,14 @@ func (b booking) auto(ctx context.Context, m mailbox.Mail) (string, error) {
 		e.ID = expenseID(b.Group.ID, file.Key)
 		err = b.book(ctx, m, e, file)
 		// Trying the same file again would fail every day and cost scans.
-		if apiErr, ok := errors.AsType[*slatewipe.Error](err); !ok || apiErr.Status != http.StatusBadRequest || b.Done.Stage(file.Key) == state.Booked {
+		if !refused(err) || b.Done.Stage(file.Key) == state.Booked {
 			return "", err
 		}
-		reason = "Slatewipe did not accept the expense"
+		reason = "Slatewipe did not accept the expense: " + text.Line(err.Error())
 	}
-	return reason, b.Done.Set(file.Key, state.Waiting)
+	// The money of a waiting invoice is due as well: a reminder that follows it
+	// must not be booked by the rule while the user has not decided.
+	return reason, errors.Join(b.Done.Set(file.Key, state.Waiting), b.remember(m))
 }
 
 func plausible(invoice string, mail time.Time) bool {

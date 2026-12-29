@@ -48,7 +48,7 @@ func TestTextKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m.useText()
+		m.UseText()
 		if len(m.Invoices) != 1 {
 			t.Fatalf("%d invoices", len(m.Invoices))
 		}

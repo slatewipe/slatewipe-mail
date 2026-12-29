@@ -123,11 +123,12 @@ paid_by = "ID of the member who pays"
 - The domain of the sender has signed the mail (DKIM), and the signature is valid. The tool checks this itself. `from`
   needs full addresses.
 - Exactly one attached file fits the rule. With `body = true`, it can also be the text of the mail. Then the rule needs a
-  `subject`, as exact as possible, like “Payment to Spotify” instead of “Spotify”.
-- The amount is at most `max_amount`, in the currency of the group.
+  `subject`, as exact as possible, like “Payment to Spotify” instead of “Spotify”, and the signature has to cover the
+  Message-ID of the mail: only that tells a mail from a copy of it.
+- The invoice names its currency, and the amount is at most `max_amount`, in the currency of the group.
 - The AI had no doubts, and the date of the invoice fits the mail.
-- No other invoice of this sender was booked for this rule within 25 days before or after. This catches most reminders and
-  corrected invoices. `min_days` changes the number; 0 turns it off. The count starts again if you change the subject, the
+- No other invoice of this sender was booked for this rule, or waits for you, within 25 days before or after. This catches
+  most reminders and corrected invoices. `min_days` changes the number; 0 turns it off. The count starts again if you change the subject, the
   attachment or the group of the rule.
 
 Not every sender signs its mails, or only the service that sends them does. The dry run below shows it. For such a
@@ -144,7 +145,8 @@ your group now and then. `slatewipe-mail --auto --dry-run` shows what would happ
 - Of other mails it only sees sender, subject and the kinds of attachments, and only on your computer.
 - It looks at the last 90 days (`--days`).
 - It takes PDFs up to 10 MB and JPEG, PNG or WebP images up to 5 MB, also from mails forwarded as attachments. Embedded
-  images below 100 KB are ignored, they are usually logos.
+  images below 100 KB are ignored, they are usually logos. Slatewipe keeps images only up to 3 MB: a larger one is
+  read and booked, but not attached.
 - The same file counts once, even if it arrives twice.
 
 ## What it does in Slatewipe
