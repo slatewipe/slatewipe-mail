@@ -159,12 +159,12 @@ func (b *Booker) tooSoon(m mailbox.Mail, planned []mailbox.Mail, dryRun bool) (s
 		return "", nil // only the attachment is missing
 	}
 	soon := slices.ContainsFunc(planned, func(p mailbox.Mail) bool {
-		return p.Address == m.Address && b.Targets[p.Rule].Group.ID == t.Group.ID && m.Date.Sub(p.Date).Abs() < t.Auto.Interval
+		return p.Address == m.Address && b.Targets[p.Rule].series() == t.series() && m.Date.Sub(p.Date).Abs() < t.Auto.Interval
 	})
-	if !soon && !b.Done.BookedWithin(m.Address, t.Group.ID, m.Date, t.Auto.Interval) {
+	if !soon && !b.Done.BookedWithin(m.Address, t.series(), m.Date, t.Auto.Interval) {
 		return "", nil
 	}
-	reason := fmt.Sprintf("another invoice of this sender was booked less than %d days apart", int(t.Auto.Interval.Hours()/24))
+	reason := fmt.Sprintf("another invoice of this kind was booked less than %d days apart", int(t.Auto.Interval.Hours()/24))
 	if dryRun {
 		return reason, nil
 	}

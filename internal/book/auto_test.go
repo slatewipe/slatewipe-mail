@@ -257,3 +257,19 @@ func TestAutoWithoutVerifying(t *testing.T) {
 		t.Errorf("got %v, %d booked", err, len(api.created))
 	}
 }
+
+func TestAutoSeries(t *testing.T) { // two subscriptions paid with PayPal
+	api := &fake{draft: good}
+	b, out := autoBooker(t, api)
+	b.Targets[0].Series = "spotify"
+	b.Targets[1] = b.Targets[0]
+	b.Targets[1].Series = "netflix"
+	spotify, netflix, again := proven("2026-12-20", file("spotify")), proven("2026-12-20", file("netflix")), proven("2026-12-22", file("again"))
+	netflix.Rule = 1
+	if err := b.RunAuto(t.Context(), seq(spotify, netflix, again), 10, false); err != nil || len(api.created) != 2 {
+		t.Errorf("got %v, %d booked:\n%s", err, len(api.created), out)
+	}
+	if b.Done.Stage(file("again").Key()) != state.Waiting {
+		t.Error("the second one of a series must wait")
+	}
+}

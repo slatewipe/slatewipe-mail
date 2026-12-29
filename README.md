@@ -122,15 +122,17 @@ paid_by = "ID of the member who pays"
 
 - The domain of the sender has signed the mail (DKIM), and the signature is valid. The tool checks this itself. `from`
   needs full addresses.
-- Exactly one attached file fits the rule.
+- Exactly one attached file fits the rule. With `body = true`, it can also be the text of the mail. Then the rule needs a
+  `subject`, as exact as possible, like “Payment to Spotify” instead of “Spotify”.
 - The amount is at most `max_amount`, in the currency of the group.
 - The AI had no doubts, and the date of the invoice fits the mail.
-- No other invoice of this sender was booked in this group within 25 days before or after. This catches most reminders and
-  corrected invoices. `min_days` changes the number; 0 turns it off.
+- No other invoice of this sender was booked for this rule within 25 days before or after. This catches most reminders and
+  corrected invoices. `min_days` changes the number; 0 turns it off. The count starts again if you change the subject, the
+  attachment or the group of the rule.
 
 Not every sender signs its mails, or only the service that sends them does. The dry run below shows it. For such a
 sender, you can set `verify_sender = false` in the rule. Then anyone who knows the address can fake a mail that gets
-booked, up to your `max_amount`. All other conditions still apply.
+booked, up to your `max_amount`. All other conditions still apply. It is not possible together with `body = true`.
 
 A signature proves who sent the mail, not that the invoice is right or meant for you. Some services, like PayPal, also
 send mails with texts that strangers wrote. Only use `auto` for senders whose invoices you would book anyway, and look at

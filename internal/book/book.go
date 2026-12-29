@@ -38,7 +38,10 @@ type Target struct {
 	Group  slatewipe.Group
 	PaidBy string // member ID
 	Auto   *Auto  // nil: always ask
+	Series string // see config.Rule.Series
 }
+
+func (t Target) series() string { return t.Group.ID + "\n" + t.Series }
 
 // booking handles one mail.
 type booking struct {
@@ -222,7 +225,7 @@ func (b booking) remember(m mailbox.Mail) error {
 	if m.Address == "" || m.Date.IsZero() {
 		return nil
 	}
-	return b.Done.AddBooking(m.Address, b.Group.ID, m.Date)
+	return b.Done.AddBooking(m.Address, b.series(), m.Date)
 }
 
 // read scans the invoice. Doubts have to be settled by editing.

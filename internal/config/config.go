@@ -91,6 +91,12 @@ func (r Rule) Interval() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
+// Series names what the rule selects. The interval counts per series: one
+// sender, like PayPal, may send the receipts of several subscriptions.
+func (r Rule) Series() string {
+	return strings.ToLower(strings.Join(r.Subject, "\n") + "\n\n" + strings.Join(r.Attachment, "\n"))
+}
+
 // Verifies tells whether automatic bookings need a valid signature.
 func (r Rule) Verifies() bool { return r.VerifySender == nil || *r.VerifySender }
 
@@ -101,8 +107,10 @@ func (r Rule) checkAuto() error {
 		return errors.New("max_amount, min_days and verify_sender only work with auto = true")
 	case !r.Auto:
 		return nil
-	case r.Body:
-		return errors.New("auto only works with attachments, not with body = true")
+	case r.Body && !r.Verifies():
+		return errors.New("auto with body = true needs a verified sender, remove verify_sender = false")
+	case r.Body && len(r.Subject) == 0:
+		return errors.New("auto with body = true needs a subject, like “Payment to Spotify”")
 	case len(r.From) == 0 || slices.ContainsFunc(r.From, func(s string) bool { return strings.Index(s, "@") < 1 }):
 		return errors.New("auto needs the full addresses of the senders in from, not only domains")
 	case r.MaxAmount == "":

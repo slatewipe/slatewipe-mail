@@ -91,6 +91,26 @@ func TestOrigin(t *testing.T) {
 	}
 }
 
+func TestTextAndOriginOnServer(t *testing.T) {
+	s := newSigner(t)
+	addr, tlsConfig, _ := serve(t, map[string]time.Time{s.sign(t, build("Payment to Spotify"), "example.com", "s"): time.Now()})
+	b, err := signIn(t.Context(), addr, "username", "password", tlsConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	b.txt = s.txt
+	f, err := b.Open("Rechnungen für uns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m, err := range f.Mails(time.Now().AddDate(0, 0, -1), []Filter{{Body: true, Origin: true}}) {
+		if err != nil || len(m.Invoices) != 1 || !m.Origin.Proven {
+			t.Errorf("got %d invoices, %+v, %v", len(m.Invoices), m.Origin, err)
+		}
+	}
+}
+
 func TestSameOwner(t *testing.T) {
 	for _, tt := range []struct {
 		a, b string

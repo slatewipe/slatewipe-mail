@@ -33,7 +33,7 @@ const (
 type Store struct {
 	path    string
 	stages  map[string]Stage
-	history map[string][]string // hash of the sender → dates of the booked mails
+	history map[string][]string // hash of sender and series → dates of the booked mails
 }
 
 // DefaultPath is ~/.local/state/slatewipe-mail/done.json, also on the Mac.
@@ -101,11 +101,11 @@ func (s *Store) Set(key string, stage Stage) error {
 }
 
 // AddBooking remembers the date of a mail whose invoice was booked.
-func (s *Store) AddBooking(sender, group string, mail time.Time) error {
+func (s *Store) AddBooking(sender, series string, mail time.Time) error {
 	if err := s.load(); err != nil {
 		return err
 	}
-	key, day := historyKey(sender, group), mail.UTC().Format(time.DateOnly)
+	key, day := historyKey(sender, series), mail.UTC().Format(time.DateOnly)
 	if slices.Contains(s.history[key], day) {
 		return nil
 	}
@@ -113,18 +113,18 @@ func (s *Store) AddBooking(sender, group string, mail time.Time) error {
 	return save(s.historyPath(), s.history)
 }
 
-// BookedWithin tells whether an invoice of the sender was booked in the group
+// BookedWithin tells whether an invoice of the sender was booked in the series
 // whose mail is less than d away from this one, before or after.
-func (s *Store) BookedWithin(sender, group string, mail time.Time, d time.Duration) bool {
+func (s *Store) BookedWithin(sender, series string, mail time.Time, d time.Duration) bool {
 	day := mail.UTC().Truncate(24 * time.Hour)
-	return slices.ContainsFunc(s.history[historyKey(sender, group)], func(v string) bool {
+	return slices.ContainsFunc(s.history[historyKey(sender, series)], func(v string) bool {
 		booked, err := time.Parse(time.DateOnly, v)
 		return err != nil || day.Sub(booked).Abs() < d
 	})
 }
 
-func historyKey(sender, group string) string {
-	sum := sha256.Sum256([]byte("sender\n" + strings.ToLower(sender) + "\n" + group))
+func historyKey(sender, series string) string {
+	sum := sha256.Sum256([]byte("sender\n" + strings.ToLower(sender) + "\n" + series))
 	return hex.EncodeToString(sum[:])
 }
 

@@ -153,7 +153,7 @@ func booker(ctx context.Context, cfg config.Config, dryRun bool) (*book.Booker, 
 	b := &book.Booker{Done: done}
 	if dryRun {
 		for _, r := range cfg.Rules {
-			b.Targets = append(b.Targets, book.Target{Group: slatewipe.Group{ID: r.Group}, PaidBy: r.PaidBy, Auto: automatic(r)})
+			b.Targets = append(b.Targets, book.Target{Group: slatewipe.Group{ID: r.Group}, PaidBy: r.PaidBy, Auto: automatic(r), Series: r.Series()})
 		}
 		return b, nil
 	}
@@ -175,7 +175,7 @@ func booker(ctx context.Context, cfg config.Config, dryRun bool) (*book.Booker, 
 			}
 			groups[r.Group] = g
 		}
-		t := book.Target{Group: g, PaidBy: r.PaidBy, Auto: automatic(r)}
+		t := book.Target{Group: g, PaidBy: r.PaidBy, Auto: automatic(r), Series: r.Series()}
 		for _, m := range g.Members {
 			if m.IsMe && t.PaidBy == "" {
 				t.PaidBy = m.ID
