@@ -91,7 +91,8 @@ func Parse(r io.Reader) (Mail, error) {
 	var m Mail
 	h := mail.Header{Header: e.Header}
 	m.Subject, _ = h.Subject()
-	m.Date, _ = h.Date()
+	date, _ := h.Date()
+	m.Date = date.Local() // the day as the user knows it, not as in the zone of the sender
 	m.id, _ = h.MessageID()
 	name, address := sender(h)
 	m.From, m.Address = cmp.Or(name, address), strings.ToLower(address)
