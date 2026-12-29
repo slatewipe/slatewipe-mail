@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -11,6 +12,7 @@ import (
 func TestLoad(t *testing.T) {
 	const valid = "[mail]\nserver = \"imap.example.com:993\"\nuser = \"anna@example.com\"\n"
 	const rule = "[[rules]]\nfrom = [\"example.com\"]\ngroup = \"g\"\n"
+	const auto = "[[rules]]\nfrom = [\"bill@example.com\"]\ngroup = \"g\"\nauto = true\n"
 	tests := map[string]struct{ file, wantErr string }{
 		"valid":            {valid + rule, ""},
 		"no port":          {strings.Replace(valid, ":993", "", 1) + rule, "must look like"},
@@ -23,6 +25,17 @@ func TestLoad(t *testing.T) {
 		"all mails last":   {valid + "folder = \"Bills\"\n" + rule + strings.Replace(rule, "from", "#", 1), ""},
 		"all mails first":  {valid + "folder = \"Bills\"\n" + strings.Replace(rule, "from", "#", 1) + rule, "must be the last"},
 		"not TOML":         {"[mail", "read settings"},
+		"pattern":          {valid + rule + "attachment = [\"Rechnung*.pdf\"]\n", ""},
+		"broken pattern":   {valid + rule + "attachment = [\"[a\"]\n", "not a valid pattern"},
+		"empty pattern":    {valid + rule + "attachment = [\"\"]\n", "empty texts"},
+		"auto":             {valid + auto + "max_amount = \"120.00\"\nmin_days = 0\n", ""},
+		"auto, no limit":   {valid + auto, "auto needs a limit"},
+		"auto, domain":     {valid + rule + "auto = true\nmax_amount = \"1.00\"\n", "full addresses"},
+		"auto, @domain":    {valid + strings.Replace(auto, "bill@", "@", 1) + "max_amount = \"1.00\"\n", "full addresses"},
+		"auto, no sender":  {valid + strings.Replace(auto, "from", "subject", 1) + "max_amount = \"1.00\"\n", "full addresses"},
+		"auto, text":       {valid + auto + "max_amount = \"1.00\"\nbody = true\n", "only works with attachments"},
+		"auto, days":       {valid + auto + "max_amount = \"1.00\"\nmin_days = -1\n", "min_days"},
+		"limit, no auto":   {valid + rule + "max_amount = \"1.00\"\n", "only work with auto"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -56,6 +69,12 @@ func TestPassword(t *testing.T) {
 		"command fails":     {"", "echo secret; exit 1", "", "run mail.password_command"},
 		"nothing set":       {"", "", "", PasswordEnv},
 	}
+	if runtime.GOOS == "windows" { // cmd has no printf and keeps no spaces
+		delete(tests, "spaces are kept")
+		delete(tests, "empty output")
+		tests["first line only"] = struct{ env, command, want, wantErr string }{"", "echo secret&echo note", "secret", ""}
+		tests["command fails"] = struct{ env, command, want, wantErr string }{"", "echo secret& exit 1", "", "run mail.password_command"}
+	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(PasswordEnv, tt.env)
@@ -64,7 +83,7 @@ func TestPassword(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("got error %v, want %q", err, tt.wantErr)
 				}
-				if strings.Contains(err.Error(), "secret") && tt.command == "echo secret; exit 1" {
+				if strings.Contains(err.Error(), "secret") && strings.HasPrefix(tt.command, "echo secret") {
 					t.Errorf("error shows the output of the command: %v", err)
 				}
 				return
@@ -86,13 +105,14 @@ func TestSaveAndLoad(t *testing.T) {
 	c.Rules = []Rule{
 		{From: []string{"example.com"}, Subject: []string{`"Rechnung"`, "bill"}, Group: "g", PaidBy: "m"},
 		{From: []string{"hotel.example"}, Body: true, Group: "h"},
+		{From: []string{"bill@power.example"}, Attachment: []string{"Bill*.pdf"}, Auto: true, MaxAmount: "120.00", MinDays: new(0), Group: "h"},
 	}
 	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
 	if err = Save(path, c); err != nil {
 		t.Fatal(err)
 	}
-	if info, statErr := os.Stat(path); statErr != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v, %v", info.Mode(), statErr)
+	if info, statErr := os.Stat(path); statErr != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", info, statErr)
 	}
 	got, err := Load(path)
 	if err != nil || !reflect.DeepEqual(got, c) {

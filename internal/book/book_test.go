@@ -74,7 +74,7 @@ func booker(t *testing.T, api *fake, answers string) (*Booker, *strings.Builder)
 		api.receipts = map[string]bool{}
 	}
 	var out strings.Builder
-	return &Booker{API: api, Done: done, Targets: []Target{{group, "a"}, {trip, "c"}}, Term: terminal.New(strings.NewReader(answers), &out)}, &out
+	return &Booker{API: api, Done: done, Targets: []Target{{Group: group, PaidBy: "a"}, {Group: trip, PaidBy: "c"}}, Term: terminal.New(strings.NewReader(answers), &out)}, &out
 }
 
 func mail(files ...mailbox.Attachment) []mailbox.Mail {
@@ -219,7 +219,7 @@ func TestInterrupted(t *testing.T) { // Ctrl-C while waiting for an answer
 
 func TestCheck(t *testing.T) {
 	for payer, want := range map[string]string{"a": "", "x": "has left", "": "not a member", "z": "not a member"} {
-		err := Target{group, payer}.Check()
+		err := Target{Group: group, PaidBy: payer}.Check()
 		if (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("payer %q: got %v, want %q", payer, err, want)
 		}

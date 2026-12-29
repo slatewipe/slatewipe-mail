@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -21,6 +22,38 @@ type Filter struct {
 	From    []string // addresses, or domains including their subdomains
 	Subject []string // the subject contains one of these, in any case
 	Body    bool     // without an attachment, the text of the mail is the invoice
+	// Attachment has patterns like "invoice*.pdf", in any case. Other files are
+	// not invoices.
+	Attachment []string
+	Origin     bool // check where the mail comes from
+}
+
+// CheckPattern finds mistakes in a pattern of Filter.Attachment.
+func CheckPattern(pattern string) error {
+	_, err := path.Match(pattern, "")
+	return err
+}
+
+func (f Filter) matchFile(name string) bool {
+	// path.Match treats "/" as a border between folders, names have none.
+	plain := func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "/", "_")) }
+	return len(f.Attachment) == 0 || slices.ContainsFunc(f.Attachment, func(pattern string) bool {
+		ok, err := path.Match(plain(pattern), plain(name))
+		return ok && err == nil
+	})
+}
+
+// keepInvoices sorts out the files that do not fit the patterns.
+func (f Filter) keepInvoices(m *Mail) {
+	var keep []Attachment
+	for _, a := range m.Invoices {
+		if f.matchFile(a.Name) {
+			keep = append(keep, a)
+		} else {
+			m.Skipped = append(m.Skipped, Skipped{a.Name, "does not fit “attachment” in the rule"})
+		}
+	}
+	m.Invoices = keep
 }
 
 func (f Filter) Match(address, subject string) bool {
