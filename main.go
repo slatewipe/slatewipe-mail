@@ -127,7 +127,7 @@ func run(ctx context.Context, args []string, in *os.File, out io.Writer) error {
 		if !quiet {
 			fmt.Fprintf(out, "  Rule %d: %s\n", i+1, text.Line(r.String()))
 		}
-		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject, Body: r.Body, Attachment: r.Attachment, Origin: r.Auto && *auto}
+		filters[i] = mailbox.Filter{From: r.From, Subject: r.Subject, Body: r.Body, Attachment: r.Attachment, Origin: *auto && r.Auto && r.Verifies()}
 	}
 	mails := folder.Mails(time.Now().AddDate(0, 0, -*days), filters)
 	switch {
@@ -198,7 +198,7 @@ func automatic(r config.Rule) *book.Auto {
 	if !r.Auto {
 		return nil
 	}
-	return &book.Auto{Limit: r.MaxAmount, Interval: r.Interval()}
+	return &book.Auto{Limit: r.MaxAmount, Interval: r.Interval(), Trust: !r.Verifies()}
 }
 
 // bookAll first collects the new invoices, so that the user knows how many

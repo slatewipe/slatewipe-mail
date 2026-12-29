@@ -36,6 +36,8 @@ func TestLoad(t *testing.T) {
 		"auto, text":       {valid + auto + "max_amount = \"1.00\"\nbody = true\n", "only works with attachments"},
 		"auto, days":       {valid + auto + "max_amount = \"1.00\"\nmin_days = -1\n", "min_days"},
 		"limit, no auto":   {valid + rule + "max_amount = \"1.00\"\n", "only work with auto"},
+		"verify, no auto":  {valid + rule + "verify_sender = false\n", "only work with auto"},
+		"not verified":     {valid + auto + "max_amount = \"1.00\"\nverify_sender = false\n", ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -105,7 +107,7 @@ func TestSaveAndLoad(t *testing.T) {
 	c.Rules = []Rule{
 		{From: []string{"example.com"}, Subject: []string{`"Rechnung"`, "bill"}, Group: "g", PaidBy: "m"},
 		{From: []string{"hotel.example"}, Body: true, Group: "h"},
-		{From: []string{"bill@power.example"}, Attachment: []string{"Bill*.pdf"}, Auto: true, MaxAmount: "120.00", MinDays: new(0), Group: "h"},
+		{From: []string{"bill@power.example"}, Attachment: []string{"Bill*.pdf"}, Auto: true, MaxAmount: "120.00", MinDays: new(0), VerifySender: new(false), Group: "h"},
 	}
 	c.Mail.PasswordCommand = `printf '%s' "a\\b"`
 	if err = Save(path, c); err != nil {

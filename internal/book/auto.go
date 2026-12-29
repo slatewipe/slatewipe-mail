@@ -25,6 +25,7 @@ type Auto struct {
 	Limit     string // as in the settings
 	MaxAmount int64
 	Interval  time.Duration // between two mails of a sender
+	Trust     bool          // do not ask for a proven origin
 }
 
 // SetLimit reads the limit in the currency of the group.
@@ -44,7 +45,7 @@ func (b *Booker) RunAuto(ctx context.Context, mails iter.Seq2[mailbox.Mail, erro
 	wait := func(m mailbox.Mail, reason string) {
 		waiting++
 		b.head(m)
-		b.Term.Printf("     Waits for you: %s.\n", reason)
+		b.Term.Printf("     Waits for you: %s.\n", text.Line(reason))
 	}
 	for m, err := range mails {
 		if err != nil {
@@ -83,7 +84,7 @@ func (b *Booker) RunAuto(ctx context.Context, mails iter.Seq2[mailbox.Mail, erro
 			}
 			if reason, err = (booking{b, b.Targets[m.Rule]}).auto(ctx, m); reason != "" {
 				waiting++
-				b.Term.Printf("     Waits for you: %s.\n", reason)
+				b.Term.Printf("     Waits for you: %s.\n", text.Line(reason))
 			}
 		} else if reason != "" {
 			wait(m, reason)
@@ -126,7 +127,8 @@ func (b *Booker) head(m mailbox.Mail) {
 // asks returns why the user has to decide about a mail, before anything of it
 // goes to the AI.
 func (b *Booker) asks(m mailbox.Mail) string {
-	if b.Targets[m.Rule].Auto == nil {
+	auto := b.Targets[m.Rule].Auto
+	if auto == nil {
 		return "the rule does not say auto = true"
 	}
 	for _, a := range m.Invoices {
@@ -137,7 +139,7 @@ func (b *Booker) asks(m mailbox.Mail) string {
 	switch {
 	case len(m.Invoices) != 1:
 		return fmt.Sprintf("it has %d attachments that may be the invoice", len(m.Invoices))
-	case !m.Origin.Proven:
+	case !auto.Trust && !m.Origin.Proven:
 		if m.Origin.Reason == "" {
 			return "nobody checked where the mail comes from"
 		}

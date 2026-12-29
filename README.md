@@ -128,6 +128,10 @@ paid_by = "ID of the member who pays"
 - No other invoice of this sender was booked in this group within 25 days before or after. This catches most reminders and
   corrected invoices. `min_days` changes the number; 0 turns it off.
 
+Not every sender signs its mails, or only the service that sends them does. The dry run below shows it. For such a
+sender, you can set `verify_sender = false` in the rule. Then anyone who knows the address can fake a mail that gets
+booked, up to your `max_amount`. All other conditions still apply.
+
 A signature proves who sent the mail, not that the invoice is right or meant for you. Some services, like PayPal, also
 send mails with texts that strangers wrote. Only use `auto` for senders whose invoices you would book anyway, and look at
 your group now and then. `slatewipe-mail --auto --dry-run` shows what would happen, without sending anything to Slatewipe.

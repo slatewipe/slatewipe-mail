@@ -244,3 +244,16 @@ func TestSetLimit(t *testing.T) {
 		t.Error("yen have no decimals")
 	}
 }
+
+func TestAutoWithoutVerifying(t *testing.T) {
+	api := &fake{draft: good}
+	b, _ := autoBooker(t, api)
+	b.Targets[0].Auto.Trust = true
+	m := proven("2026-12-20", invoice)
+	m.Origin = mailbox.Origin{}
+	reminder := proven("2026-12-24", file("reminder")) // the other conditions stay
+	reminder.Origin = mailbox.Origin{}
+	if err := b.RunAuto(t.Context(), seq(m, reminder), 10, false); err != nil || len(api.created) != 1 {
+		t.Errorf("got %v, %d booked", err, len(api.created))
+	}
+}

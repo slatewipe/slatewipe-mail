@@ -45,10 +45,12 @@ type Rule struct {
 	// Attachment has patterns for the names of the invoices, see mailbox.Filter.
 	Attachment []string `toml:"attachment,omitempty"`
 	// Auto lets --auto book without asking, up to MaxAmount in the currency of
-	// the group. The next invoice of a sender has to wait MinDays.
-	Auto      bool   `toml:"auto,omitempty"`
-	MaxAmount string `toml:"max_amount,omitempty"`
-	MinDays   *int   `toml:"min_days,omitempty"`
+	// the group. The next invoice of a sender has to wait MinDays. VerifySender
+	// is on if it is missing.
+	Auto         bool   `toml:"auto,omitempty"`
+	MaxAmount    string `toml:"max_amount,omitempty"`
+	MinDays      *int   `toml:"min_days,omitempty"`
+	VerifySender *bool  `toml:"verify_sender,omitempty"`
 
 	Group  string `toml:"group"`   // ID, so that renaming the group changes nothing
 	PaidBy string `toml:"paid_by"` // member ID; empty: the owner of the key
@@ -70,6 +72,9 @@ func (r Rule) String() string {
 	}
 	if r.Auto {
 		parts = append(parts, "automatic up to "+r.MaxAmount)
+		if !r.Verifies() {
+			parts = append(parts, "sender not verified")
+		}
 	}
 	return strings.Join(parts, ", ")
 }
@@ -86,11 +91,14 @@ func (r Rule) Interval() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
+// Verifies tells whether automatic bookings need a valid signature.
+func (r Rule) Verifies() bool { return r.VerifySender == nil || *r.VerifySender }
+
 // checkAuto keeps the risk small: a mail can say anything.
 func (r Rule) checkAuto() error {
 	switch {
-	case !r.Auto && (r.MaxAmount != "" || r.MinDays != nil):
-		return errors.New("max_amount and min_days only work with auto = true")
+	case !r.Auto && (r.MaxAmount != "" || r.MinDays != nil || r.VerifySender != nil):
+		return errors.New("max_amount, min_days and verify_sender only work with auto = true")
 	case !r.Auto:
 		return nil
 	case r.Body:

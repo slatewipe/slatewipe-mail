@@ -55,10 +55,13 @@ func checkOrigin(raw []byte, h mail.Header, txt lookupTXT) Origin {
 	if err != nil && !errors.Is(err, dkim.ErrTooManySignatures) {
 		return Origin{Reason: "the signature of the mail is not readable"}
 	}
-	reason := "the mail is not signed by the domain of the sender"
+	reason, others := "", []string{}
 	for _, s := range signatures {
 		if !sameOwner(s.Domain, domain) {
-			continue // for example the service that sent the mail
+			if s.Err == nil { // for example the service that sent the mail
+				others = append(others, s.Domain)
+			}
+			continue
 		}
 		switch {
 		case s.Err == nil && signs(s, "Subject") && signs(s, "Date"):
@@ -70,6 +73,13 @@ func checkOrigin(raw []byte, h mail.Header, txt lookupTXT) Origin {
 		default:
 			reason = "the signature of the sender is not valid"
 		}
+	}
+	switch {
+	case reason != "":
+	case len(others) > 0:
+		reason = "the mail is only signed by " + strings.Join(others, " and ") + ", not by the domain of the sender"
+	default:
+		reason = "the mail is not signed by the domain of the sender"
 	}
 	return Origin{Reason: reason}
 }
